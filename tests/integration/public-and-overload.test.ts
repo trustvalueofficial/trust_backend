@@ -69,8 +69,11 @@ describe("Phase 7 & 8: Public Read APIs & Overload Protection", () => {
     const sectorsRes = await request(app).get("/api/v1/public/sectors");
     expect(sectorsRes.status).toBe(200);
     expect(sectorsRes.headers["cache-control"]).toContain("public");
-    expect(sectorsRes.body.data).toHaveLength(1);
-    expect(sectorsRes.body.data[0].slug).toBe("banking");
+    const slugs = (sectorsRes.body.data as Array<{ slug: string; updated_by?: unknown }>).map(
+      (s) => s.slug,
+    );
+    expect(slugs).toContain("banking");
+    expect(slugs).not.toContain("secret-draft-sector");
     expect(sectorsRes.body.data[0].updated_by).toBeUndefined();
 
     // Draft blog is hidden (404) from public endpoint

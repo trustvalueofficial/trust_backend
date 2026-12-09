@@ -18,9 +18,10 @@ const envSchema = z
     TRUST_PROXY: booleanFromEnv.default(true),
 
     DATABASE_URL: z.string().trim().min(1).optional(),
+    DB_DIALECT: z.enum(["postgres", "mysql"]).optional(),
     CLOUD_SQL_CONNECTION_NAME: z.string().trim().min(1).optional(),
     DB_HOST: z.string().trim().min(1).optional(),
-    DB_PORT: z.coerce.number().int().min(1).max(65535).default(5432),
+    DB_PORT: z.coerce.number().int().min(1).max(65535).optional(),
     DB_NAME: z.string().trim().min(1).default("trustvalue"),
     DB_USER: z.string().trim().min(1).default("postgres"),
     DB_PASSWORD: z.string().optional(),
@@ -95,8 +96,10 @@ const envSchema = z
     }
   });
 
-export type AppEnv = Omit<z.infer<typeof envSchema>, "COOKIE_SECURE"> & {
+export type AppEnv = Omit<z.infer<typeof envSchema>, "COOKIE_SECURE" | "DB_DIALECT" | "DB_PORT"> & {
   COOKIE_SECURE: boolean;
+  DB_DIALECT: "postgres" | "mysql";
+  DB_PORT: number;
 };
 
 export function parseEnv(raw: Record<string, string | undefined>): AppEnv {
@@ -108,8 +111,13 @@ export function parseEnv(raw: Record<string, string | undefined>): AppEnv {
     throw new Error(`Invalid environment configuration:\n${formatted}`);
   }
   const value = parsed.data;
+  const inferredDialect: "postgres" | "mysql" =
+    value.DB_DIALECT ??
+    (value.DATABASE_URL?.toLowerCase().startsWith("mysql://") ? "mysql" : "postgres");
   return {
     ...value,
+    DB_DIALECT: inferredDialect,
+    DB_PORT: value.DB_PORT ?? (inferredDialect === "mysql" ? 3306 : 5432),
     COOKIE_SECURE: value.COOKIE_SECURE ?? value.NODE_ENV === "production",
   };
 }

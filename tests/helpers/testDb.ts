@@ -19,6 +19,7 @@ export function createTestEnv(overrides: Record<string, string | undefined> = {}
 
 function createPgliteExecutor(client: PGlite): DbExecutor {
   return {
+    dialect: "postgres",
     async query<T extends QueryResultRow = QueryResultRow>(
       text: string,
       params?: readonly unknown[],
@@ -61,10 +62,12 @@ export async function createTestDatabase(): Promise<DbManager> {
   const executor = createPgliteExecutor(pglite);
 
   const db: DbManager = {
+    dialect: "postgres",
     query: executor.query,
     async withTransaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
       return pglite.transaction(async (txClient) => {
         const txExec: DbExecutor = {
+          dialect: "postgres",
           async query<R extends QueryResultRow = QueryResultRow>(
             text: string,
             params?: readonly unknown[],

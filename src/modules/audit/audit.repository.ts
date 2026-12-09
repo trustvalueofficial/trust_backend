@@ -1,3 +1,4 @@
+import { parseJsonColumn } from "../../database/dialect.js";
 import type { DbExecutor, RoleName } from "../../types/index.js";
 
 export interface AuditLogInput {
@@ -36,18 +37,17 @@ export interface AuditLogQuery {
 }
 
 export async function insertAuditLog(db: DbExecutor, entry: AuditLogInput): Promise<void> {
+  const isMysql = db.dialect === "mysql";
   await db.query(
-    `INSERT INTO audit_logs (
-      actor_user_id,
-      action,
-      resource_type,
-      resource_id,
-      status,
-      request_id,
-      ip_address,
-      user_agent,
-      metadata
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+    isMysql
+      ? `INSERT INTO audit_logs (
+          actor_user_id, action, resource_type, resource_id, status,
+          request_id, ip_address, user_agent, metadata
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT INTO audit_logs (
+          actor_user_id, action, resource_type, resource_id, status,
+          request_id, ip_address, user_agent, metadata
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
     [
       entry.actorUserId ?? null,
       entry.action,
@@ -66,30 +66,35 @@ export async function queryAuditLogs(
   db: DbExecutor,
   filters: AuditLogQuery,
 ): Promise<{ items: AuditLogRecord[]; total: number }> {
+  const isMysql = db.dialect === "mysql";
+  const ph = (idx: number) => (isMysql ? "?" : `$${idx}`);
+
   const conditions: string[] = [];
   const params: unknown[] = [];
 
   if (filters.action) {
     params.push(filters.action);
-    conditions.push(`a.action = $${params.length}`);
+    conditions.push(`a.action = ${ph(params.length)}`);
   }
   if (filters.resourceType) {
     params.push(filters.resourceType);
-    conditions.push(`a.resource_type = $${params.length}`);
+    conditions.push(`a.resource_type = ${ph(params.length)}`);
   }
   if (filters.status) {
     params.push(filters.status);
-    conditions.push(`a.status = $${params.length}`);
+    conditions.push(`a.status = ${ph(params.length)}`);
   }
   if (filters.actorUserId) {
     params.push(filters.actorUserId);
-    conditions.push(`a.actor_user_id = $${params.length}`);
+    conditions.push(`a.actor_user_id = ${ph(params.length)}`);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
-  const countRes = await db.query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM audit_logs a ${whereClause}`,
+  const countRes = await db.query<{ count: string | number }>(
+    isMysql
+      ? `SELECT COUNT(*) AS count FROM audit_logs a ${whereClause}`
+      : `SELECT COUNT(*)::text AS count FROM audit_logs a ${whereClause}`,
     params,
   );
   const total = Number(countRes.rows[0]?.count ?? 0);
@@ -99,7 +104,7 @@ export async function queryAuditLogs(
 
   const dataRes = await db.query<AuditLogRecord & { role_name?: RoleName }>(
     `SELECT
-       a.id::text,
+       ${isMysql ? "CAST(a.id AS CHAR)" : "a.id::text"} AS id,
        a.actor_user_id,
        u.email AS actor_email,
        a.action,
@@ -114,9 +119,12 @@ export async function queryAuditLogs(
      LEFT JOIN users u ON u.id = a.actor_user_id
      ${whereClause}
      ORDER BY a.created_at DESC, a.id DESC
-     LIMIT $${params.length - 1} OFFSET $${params.length}`,
+     LIMIT ${ph(params.length - 1)} OFFSET ${ph(params.length)}`,
     params,
   );
 
-  return { items: dataRes.rows, total };
+  return {
+    items: dataRes.rows.map((r) => ({ ...r, metadata: parseJsonColumn(r.metadata) })),
+    total,
+  };
 }

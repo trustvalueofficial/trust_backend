@@ -9,6 +9,8 @@ export type RoleName =
 
 export type UserStatus = "active" | "suspended" | "disabled";
 
+export type DbDialect = "postgres" | "mysql";
+
 export interface AuthenticatedUser {
   id: string;
   email: string;
@@ -19,6 +21,7 @@ export interface AuthenticatedUser {
 }
 
 export interface DbExecutor {
+  readonly dialect: DbDialect;
   query<T extends QueryResultRow = QueryResultRow>(
     text: string,
     params?: readonly unknown[],

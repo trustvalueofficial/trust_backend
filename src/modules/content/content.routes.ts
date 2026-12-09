@@ -64,5 +64,32 @@ export function createCmsContentRouter(
   registerEntityRoutes("/providers", "provider", controller.saveProvider);
   registerEntityRoutes("/offerings", "offering", controller.saveOffering);
 
+  router.get(
+    "/blog-categories",
+    requirePermission(db, logger, "content:read"),
+    asyncHandler(controller.listBlogCategories),
+  );
+  router.put(
+    "/blog-categories",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.saveBlogCategory),
+  );
+  router.post(
+    "/blog-categories",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.saveBlogCategory),
+  );
+
+  router.get(
+    "/configs/:key",
+    requirePermission(db, logger, "content:read"),
+    asyncHandler(controller.getConfig),
+  );
+  router.put(
+    "/configs/:key",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.saveConfig),
+  );
+
   return router;
 }

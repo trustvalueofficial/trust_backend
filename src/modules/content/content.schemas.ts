@@ -35,11 +35,36 @@ export const seoMetadataSchema = z
 
 export const contentListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
+  limit: z.coerce.number().int().min(1).max(1000).default(50),
   status: contentStatusSchema.optional(),
   sectorSlug: slugSchema.optional(),
   providerSlug: slugSchema.optional(),
   search: z.string().trim().min(1).max(120).optional(),
+});
+
+export const upsertBlogCategorySchema = z.object({
+  slug: slugSchema,
+  name: z.string().trim().min(2).max(200),
+  sectorSlug: z.string().trim().max(128).nullable().optional(),
+  description: z.string().max(2000).default(""),
+  heroTitle: z.string().max(300).default(""),
+  badge: z.string().max(128).default(""),
+  seoTitle: z.string().max(300).default(""),
+  seoDescription: z.string().max(1000).default(""),
+});
+
+export const siteConfigKeySchema = z.enum([
+  "seo_config",
+  "static_home",
+  "static_blog",
+  "cities",
+  "compare",
+  "redirects",
+  "reserved",
+]);
+
+export const upsertSiteConfigSchema = z.object({
+  payload: z.record(z.unknown()),
 });
 
 export const upsertSectorSchema = z.object({

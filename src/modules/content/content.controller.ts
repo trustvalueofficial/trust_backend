@@ -8,11 +8,14 @@ import { extractRequestContext } from "../audit/audit.service.js";
 import type { ContentEntityType } from "./content.repository.js";
 import {
   contentListQuerySchema,
+  siteConfigKeySchema,
   slugSchema,
+  upsertBlogCategorySchema,
   upsertBlogSchema,
   upsertOfferingSchema,
   upsertProviderSchema,
   upsertSectorSchema,
+  upsertSiteConfigSchema,
 } from "./content.schemas.js";
 import { createContentService } from "./content.service.js";
 
@@ -106,6 +109,41 @@ export function createContentController(
       });
       const saved = await service.saveOffering(req.user, payload, extractRequestContext(req));
       sendSuccess(res, saved, "Offering saved", req.method === "POST" ? 201 : 200);
+    },
+
+    async listBlogCategories(_req: Request, res: Response): Promise<void> {
+      const items = await service.listBlogCategories();
+      sendSuccess(res, items, "Blog categories retrieved");
+    },
+
+    async saveBlogCategory(req: Request, res: Response): Promise<void> {
+      if (!req.user) throw AppError.unauthorized();
+      const payload = upsertBlogCategorySchema.parse(req.body);
+      const saved = await service.saveBlogCategory(
+        req.user,
+        payload,
+        extractRequestContext(req),
+      );
+      sendSuccess(res, saved, "Blog category saved", req.method === "POST" ? 201 : 200);
+    },
+
+    async getConfig(req: Request, res: Response): Promise<void> {
+      const key = siteConfigKeySchema.parse(req.params.key);
+      const cfg = await service.getConfig(key);
+      sendSuccess(res, cfg, "Configuration retrieved");
+    },
+
+    async saveConfig(req: Request, res: Response): Promise<void> {
+      if (!req.user) throw AppError.unauthorized();
+      const key = siteConfigKeySchema.parse(req.params.key);
+      const { payload } = upsertSiteConfigSchema.parse(req.body);
+      const saved = await service.saveConfig(
+        req.user,
+        key,
+        payload,
+        extractRequestContext(req),
+      );
+      sendSuccess(res, saved, "Configuration saved");
     },
   };
 }

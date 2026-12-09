@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getEnv } from "../config/env.js";
@@ -58,6 +59,44 @@ export const SYSTEM_ROLES: Record<
 };
 
 export async function seedRbacDefaults(db: DbExecutor): Promise<void> {
+  if (db.dialect === "mysql") {
+    for (const perm of SYSTEM_PERMISSIONS) {
+      await db.query(
+        `INSERT INTO permissions (id, \`key\`, description)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE description = VALUES(description)`,
+        [randomUUID(), perm.key, perm.description],
+      );
+    }
+
+    for (const [roleName, def] of Object.entries(SYSTEM_ROLES) as Array<
+      [RoleName, { description: string; permissions: readonly string[] }]
+    >) {
+      await db.query(
+        `INSERT INTO roles (id, name, description, is_system)
+         VALUES (?, ?, ?, TRUE)
+         ON DUPLICATE KEY UPDATE description = VALUES(description)`,
+        [randomUUID(), roleName, def.description],
+      );
+      const roleRes = await db.query<{ id: string }>(
+        "SELECT id FROM roles WHERE name = ?",
+        [roleName],
+      );
+      const roleId = roleRes.rows[0]?.id;
+      if (!roleId) continue;
+
+      const placeholders = def.permissions.map(() => "?").join(", ");
+      await db.query(
+        `INSERT IGNORE INTO role_permissions (role_id, permission_id)
+         SELECT ?, p.id
+         FROM permissions p
+         WHERE p.\`key\` IN (${placeholders})`,
+        [roleId, ...def.permissions],
+      );
+    }
+    return;
+  }
+
   for (const perm of SYSTEM_PERMISSIONS) {
     await db.query(
       `INSERT INTO permissions (key, description)
@@ -96,8 +135,12 @@ export async function seedSuperAdmin(
   options: { email: string; password: string; fullName: string },
 ): Promise<void> {
   const email = options.email.trim().toLowerCase();
+  const isMysql = db.dialect === "mysql";
+
   const existing = await db.query<{ id: string }>(
-    "SELECT id FROM users WHERE LOWER(email) = $1",
+    isMysql
+      ? "SELECT id FROM users WHERE LOWER(email) = ?"
+      : "SELECT id FROM users WHERE LOWER(email) = $1",
     [email],
   );
   if (existing.rows.length > 0) {
@@ -114,9 +157,14 @@ export async function seedSuperAdmin(
 
   const passwordHash = await hashPassword(options.password);
   await db.query(
-    `INSERT INTO users (email, password_hash, full_name, role_id, status)
-     VALUES ($1, $2, $3, $4, 'active')`,
-    [email, passwordHash, options.fullName, roleId],
+    isMysql
+      ? `INSERT INTO users (id, email, password_hash, full_name, role_id, status)
+         VALUES (?, ?, ?, ?, ?, 'active')`
+      : `INSERT INTO users (email, password_hash, full_name, role_id, status)
+         VALUES ($1, $2, $3, $4, 'active')`,
+    isMysql
+      ? [randomUUID(), email, passwordHash, options.fullName, roleId]
+      : [email, passwordHash, options.fullName, roleId],
   );
 }
 
@@ -144,7 +192,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }),
     )
     .then(() => {
-      logger.info("Database RBAC and initial Super Admin seeded");
+      logger.info("Database RBAC and initial Super Admin seeded", { dialect: db.dialect });
     })
     .catch((err: unknown) => {
       logger.error("Seed failed", {

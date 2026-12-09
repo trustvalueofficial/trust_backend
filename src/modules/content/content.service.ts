@@ -7,12 +7,16 @@ import type { RequestMeta } from "../auth/auth.service.js";
 import {
   deleteContentBySlug,
   getContentBySlug,
+  getSiteConfig,
+  listBlogCategories,
   listContentByType,
   updateContentStatus,
   upsertBlog,
+  upsertBlogCategory,
   upsertOffering,
   upsertProvider,
   upsertSector,
+  upsertSiteConfig,
   type ContentEntityType,
   type ListContentFilters,
 } from "./content.repository.js";
@@ -225,6 +229,54 @@ export function createContentService(
         });
       });
       void notifyFrontendRevalidation(type, slug, "delete");
+    },
+
+    listBlogCategories() {
+      return listBlogCategories(db);
+    },
+
+    async saveBlogCategory(
+      actor: AuthenticatedUser,
+      input: Omit<Parameters<typeof upsertBlogCategory>[1], "actorId">,
+      meta: RequestMeta,
+    ) {
+      return db.withTransaction(async (tx) => {
+        const saved = await upsertBlogCategory(tx, { ...input, actorId: actor.id });
+        await insertAuditLog(tx, {
+          actorUserId: actor.id,
+          action: "cms.blog_category_saved",
+          resourceType: "blog_category",
+          resourceId: saved.slug,
+          status: "success",
+          ...meta,
+        });
+        return saved;
+      });
+    },
+
+    async getConfig(key: string) {
+      const cfg = await getSiteConfig(db, key);
+      return cfg ?? { config_key: key, payload: {}, updated_at: new Date().toISOString() };
+    },
+
+    async saveConfig(
+      actor: AuthenticatedUser,
+      key: string,
+      payload: Record<string, unknown>,
+      meta: RequestMeta,
+    ) {
+      return db.withTransaction(async (tx) => {
+        const saved = await upsertSiteConfig(tx, key, payload, actor.id);
+        await insertAuditLog(tx, {
+          actorUserId: actor.id,
+          action: "cms.site_config_saved",
+          resourceType: "site_config",
+          resourceId: key,
+          status: "success",
+          ...meta,
+        });
+        return saved;
+      });
     },
   };
 }

@@ -10,6 +10,8 @@ import {
   findUserSummaryById,
   insertUser,
   listUsers,
+  updateUserRoleById,
+  updateUserStatusById,
 } from "./users.repository.js";
 
 export function createUsersService(db: DbManager) {
@@ -89,10 +91,7 @@ export function createUsersService(db: DbManager) {
       }
 
       return db.withTransaction(async (tx) => {
-        await tx.query("UPDATE users SET role_id = $2, updated_at = NOW() WHERE id = $1", [
-          targetUserId,
-          roleId,
-        ]);
+        await updateUserRoleById(tx, targetUserId, roleId);
         const updated = await findUserSummaryById(tx, targetUserId);
         await insertAuditLog(tx, {
           actorUserId: actor.id,
@@ -137,10 +136,7 @@ export function createUsersService(db: DbManager) {
       }
 
       return db.withTransaction(async (tx) => {
-        await tx.query("UPDATE users SET status = $2, updated_at = NOW() WHERE id = $1", [
-          targetUserId,
-          newStatus,
-        ]);
+        await updateUserStatusById(tx, targetUserId, newStatus);
         if (newStatus !== "active") {
           await revokeAllUserRefreshTokens(tx, targetUserId);
         }

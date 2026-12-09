@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { AppEnv } from "../config/env.js";
 import type { StructuredLogger } from "../config/logger.js";
+import { normalizePermissions } from "../database/dialect.js";
 import { extractRequestContext, recordAuditSafe } from "../modules/audit/audit.service.js";
 import type { AuthenticatedUser, DbManager, RoleName, UserStatus } from "../types/index.js";
 import { AppError } from "../utils/AppError.js";
@@ -100,22 +101,36 @@ export function createAuthenticateMiddleware(env: AppEnv, db: DbManager) {
       }
 
       const result = await db.query<AuthUserRow>(
-        `SELECT
-           u.id,
-           u.email,
-           u.full_name,
-           u.status,
-           r.name AS role_name,
-           COALESCE(
-             ARRAY_AGG(p.key) FILTER (WHERE p.key IS NOT NULL),
-             ARRAY[]::varchar[]
-           ) AS permissions
-         FROM users u
-         INNER JOIN roles r ON r.id = u.role_id
-         LEFT JOIN role_permissions rp ON rp.role_id = r.id
-         LEFT JOIN permissions p ON p.id = rp.permission_id
-         WHERE u.id = $1
-         GROUP BY u.id, r.name`,
+        db.dialect === "mysql"
+          ? `SELECT
+               u.id,
+               u.email,
+               u.full_name,
+               u.status,
+               r.name AS role_name,
+               COALESCE(GROUP_CONCAT(p.\`key\`), '') AS permissions
+             FROM users u
+             INNER JOIN roles r ON r.id = u.role_id
+             LEFT JOIN role_permissions rp ON rp.role_id = r.id
+             LEFT JOIN permissions p ON p.id = rp.permission_id
+             WHERE u.id = ?
+             GROUP BY u.id, r.name`
+          : `SELECT
+               u.id,
+               u.email,
+               u.full_name,
+               u.status,
+               r.name AS role_name,
+               COALESCE(
+                 ARRAY_AGG(p.key) FILTER (WHERE p.key IS NOT NULL),
+                 ARRAY[]::varchar[]
+               ) AS permissions
+             FROM users u
+             INNER JOIN roles r ON r.id = u.role_id
+             LEFT JOIN role_permissions rp ON rp.role_id = r.id
+             LEFT JOIN permissions p ON p.id = rp.permission_id
+             WHERE u.id = $1
+             GROUP BY u.id, r.name`,
         [claims.sub],
       );
 
@@ -130,7 +145,7 @@ export function createAuthenticateMiddleware(env: AppEnv, db: DbManager) {
         email: user.email,
         fullName: user.full_name,
         role: user.role_name,
-        permissions: user.permissions,
+        permissions: normalizePermissions(user.permissions),
         tokenId: claims.jti,
       };
       req.authMethod = method;

@@ -4,6 +4,8 @@ import { AppError } from "../../utils/AppError.js";
 import { sendSuccess } from "../../utils/apiResponse.js";
 import {
   getContentBySlug,
+  getSiteConfig,
+  listBlogCategories,
   listContentByType,
   type BlogRow,
   type ContentEntityType,
@@ -11,7 +13,11 @@ import {
   type ProviderRow,
   type SectorRow,
 } from "../content/content.repository.js";
-import { contentListQuerySchema, slugSchema } from "../content/content.schemas.js";
+import {
+  contentListQuerySchema,
+  siteConfigKeySchema,
+  slugSchema,
+} from "../content/content.schemas.js";
 
 function sanitizeSector(row: SectorRow) {
   return {
@@ -119,5 +125,19 @@ export function createPublicContentController(db: DbManager) {
     };
   }
 
-  return { listPublished, getPublished };
+  return {
+    listPublished,
+    getPublished,
+    async listBlogCategories(_req: Request, res: Response): Promise<void> {
+      const items = await listBlogCategories(db);
+      setPublicCacheHeaders(res);
+      sendSuccess(res, items, "Published blog categories retrieved");
+    },
+    async getPublicConfig(req: Request, res: Response): Promise<void> {
+      const key = siteConfigKeySchema.parse(req.params.key);
+      const cfg = await getSiteConfig(db, key);
+      setPublicCacheHeaders(res);
+      sendSuccess(res, cfg?.payload ?? {}, "Public configuration retrieved");
+    },
+  };
 }

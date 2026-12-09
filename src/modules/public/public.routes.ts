@@ -19,5 +19,8 @@ export function createPublicRouter(db: DbManager): Router {
   router.get("/offerings", asyncHandler(controller.listPublished("offering")));
   router.get("/offerings/:slug", asyncHandler(controller.getPublished("offering")));
 
+  router.get("/blog-categories", asyncHandler(controller.listBlogCategories));
+  router.get("/configs/:key", asyncHandler(controller.getPublicConfig));
+
   return router;
 }

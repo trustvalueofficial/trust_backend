@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { DbExecutor, RoleName, UserStatus } from "../../types/index.js";
 
 export interface PublicUserRow {
@@ -15,22 +16,25 @@ export async function listUsers(
   db: DbExecutor,
   filters: { page: number; limit: number; role?: RoleName; status?: UserStatus },
 ): Promise<{ items: PublicUserRow[]; total: number }> {
+  const isMysql = db.dialect === "mysql";
+  const ph = (idx: number) => (isMysql ? "?" : `$${idx}`);
+
   const conditions: string[] = [];
   const params: unknown[] = [];
 
   if (filters.role) {
     params.push(filters.role);
-    conditions.push(`r.name = $${params.length}`);
+    conditions.push(`r.name = ${ph(params.length)}`);
   }
   if (filters.status) {
     params.push(filters.status);
-    conditions.push(`u.status = $${params.length}`);
+    conditions.push(`u.status = ${ph(params.length)}`);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
-  const countRes = await db.query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count
+  const countRes = await db.query<{ count: string | number }>(
+    `SELECT ${isMysql ? "COUNT(*)" : "COUNT(*)::text"} AS count
      FROM users u
      INNER JOIN roles r ON r.id = u.role_id
      ${whereClause}`,
@@ -55,7 +59,7 @@ export async function listUsers(
      INNER JOIN roles r ON r.id = u.role_id
      ${whereClause}
      ORDER BY u.created_at DESC
-     LIMIT $${params.length - 1} OFFSET $${params.length}`,
+     LIMIT ${ph(params.length - 1)} OFFSET ${ph(params.length)}`,
     params,
   );
 
@@ -63,7 +67,12 @@ export async function listUsers(
 }
 
 export async function findRoleIdByName(db: DbExecutor, role: RoleName): Promise<string | null> {
-  const res = await db.query<{ id: string }>("SELECT id FROM roles WHERE name = $1", [role]);
+  const res = await db.query<{ id: string }>(
+    db.dialect === "mysql"
+      ? "SELECT id FROM roles WHERE name = ?"
+      : "SELECT id FROM roles WHERE name = $1",
+    [role],
+  );
   return res.rows[0]?.id ?? null;
 }
 
@@ -72,26 +81,39 @@ export async function findUserSummaryById(
   userId: string,
 ): Promise<PublicUserRow | null> {
   const res = await db.query<PublicUserRow>(
-    `SELECT
-       u.id,
-       u.email,
-       u.full_name,
-       u.status,
-       r.name AS role,
-       u.last_login_at,
-       u.created_at,
-       u.updated_at
-     FROM users u
-     INNER JOIN roles r ON r.id = u.role_id
-     WHERE u.id = $1`,
+    db.dialect === "mysql"
+      ? `SELECT
+           u.id,
+           u.email,
+           u.full_name,
+           u.status,
+           r.name AS role,
+           u.last_login_at,
+           u.created_at,
+           u.updated_at
+         FROM users u
+         INNER JOIN roles r ON r.id = u.role_id
+         WHERE u.id = ?`
+      : `SELECT
+           u.id,
+           u.email,
+           u.full_name,
+           u.status,
+           r.name AS role,
+           u.last_login_at,
+           u.created_at,
+           u.updated_at
+         FROM users u
+         INNER JOIN roles r ON r.id = u.role_id
+         WHERE u.id = $1`,
     [userId],
   );
   return res.rows[0] ?? null;
 }
 
 export async function countActiveSuperAdmins(db: DbExecutor): Promise<number> {
-  const res = await db.query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count
+  const res = await db.query<{ count: string | number }>(
+    `SELECT ${db.dialect === "mysql" ? "COUNT(*)" : "COUNT(*)::text"} AS count
      FROM users u
      INNER JOIN roles r ON r.id = u.role_id
      WHERE r.name = 'super_admin' AND u.status = 'active'`,
@@ -103,19 +125,44 @@ export async function insertUser(
   db: DbExecutor,
   input: { email: string; passwordHash: string; fullName: string; roleId: string },
 ): Promise<PublicUserRow> {
-  const res = await db.query<{ id: string }>(
-    `INSERT INTO users (email, password_hash, full_name, role_id, status)
-     VALUES (LOWER($1), $2, $3, $4, 'active')
-     RETURNING id`,
-    [input.email.trim(), input.passwordHash, input.fullName.trim(), input.roleId],
+  const id = randomUUID();
+  await db.query(
+    db.dialect === "mysql"
+      ? `INSERT INTO users (id, email, password_hash, full_name, role_id, status)
+         VALUES (?, LOWER(?), ?, ?, ?, 'active')`
+      : `INSERT INTO users (id, email, password_hash, full_name, role_id, status)
+         VALUES ($1, LOWER($2), $3, $4, $5, 'active')`,
+    [id, input.email.trim(), input.passwordHash, input.fullName.trim(), input.roleId],
   );
-  const createdId = res.rows[0]?.id;
-  if (!createdId) {
-    throw new Error("Failed to insert user");
-  }
-  const summary = await findUserSummaryById(db, createdId);
+  const summary = await findUserSummaryById(db, id);
   if (!summary) {
     throw new Error("Created user not found");
   }
   return summary;
+}
+
+export async function updateUserRoleById(
+  db: DbExecutor,
+  userId: string,
+  roleId: string,
+): Promise<void> {
+  await db.query(
+    db.dialect === "mysql"
+      ? "UPDATE users SET role_id = ?, updated_at = NOW(6) WHERE id = ?"
+      : "UPDATE users SET role_id = $2, updated_at = NOW() WHERE id = $1",
+    db.dialect === "mysql" ? [roleId, userId] : [userId, roleId],
+  );
+}
+
+export async function updateUserStatusById(
+  db: DbExecutor,
+  userId: string,
+  status: UserStatus,
+): Promise<void> {
+  await db.query(
+    db.dialect === "mysql"
+      ? "UPDATE users SET status = ?, updated_at = NOW(6) WHERE id = ?"
+      : "UPDATE users SET status = $2, updated_at = NOW() WHERE id = $1",
+    db.dialect === "mysql" ? [status, userId] : [userId, status],
+  );
 }

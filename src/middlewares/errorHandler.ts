@@ -13,14 +13,19 @@ interface PgLikeError {
 function mapDatabaseError(err: PgLikeError): AppError | null {
   switch (err.code) {
     case "23505":
+    case "ER_DUP_ENTRY":
       return AppError.conflict("A record with this unique value already exists", "UNIQUE_CONFLICT");
     case "23503":
+    case "ER_NO_REFERENCED_ROW":
+    case "ER_NO_REFERENCED_ROW_2":
       return AppError.badRequest("Referenced record does not exist", "FOREIGN_KEY_VIOLATION");
     case "23502":
+    case "ER_BAD_NULL_ERROR":
       return AppError.badRequest("Missing required field", "NOT_NULL_VIOLATION");
     case "57014":
       return AppError.serviceUnavailable("Database query timed out", "QUERY_TIMEOUT");
     case "53300":
+    case "ER_CON_COUNT_ERROR":
       return AppError.serviceUnavailable("Database connection limit reached", "DB_OVERLOADED");
     default:
       return null;
