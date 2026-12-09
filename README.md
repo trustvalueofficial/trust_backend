@@ -1,4 +1,4 @@
-﻿# TrustValue Production Backend (`trustvalue-api`)
+# TrustValue Production Backend (`trustvalue-api`)
 
 Central, stateless REST API and business logic layer for **TrustValue**, built with **Node.js**, **Express**, **TypeScript**, and **PostgreSQL 18**.
 
