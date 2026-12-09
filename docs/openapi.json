@@ -1,0 +1,158 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TrustValue Production Backend API",
+    "version": "1.0.0",
+    "description": "Central REST API and business logic layer for TrustValue CMS and public platform."
+  },
+  "servers": [
+    { "url": "http://localhost:8080", "description": "Local development" },
+    { "url": "https://YOUR-CLOUD-RUN-SERVICE-URL", "description": "Google Cloud Run" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "tv_access_token"
+      }
+    }
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "summary": "Liveness probe (zero DB load)",
+        "responses": { "200": { "description": "Process alive" }, "503": { "description": "Shutting down" } }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "summary": "Readiness probe (cached DB ping + pool stats)",
+        "responses": { "200": { "description": "Service and DB ready" }, "503": { "description": "DB down or shutting down" } }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "summary": "Authenticate user with Argon2id and issue JWT + rotating refresh token",
+        "responses": { "200": { "description": "Authenticated" }, "401": { "description": "Invalid credentials" }, "429": { "description": "Rate limited" } }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "summary": "Rotate refresh token (revokes entire token family on reuse)",
+        "responses": { "200": { "description": "Rotated" }, "401": { "description": "Invalid, expired, or reused token" } }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "summary": "Revoke current session family and clear cookies",
+        "responses": { "200": { "description": "Logged out" } }
+      }
+    },
+    "/api/v1/auth/logout-all": {
+      "post": {
+        "summary": "Revoke all active refresh token sessions for current user",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "All sessions revoked" }, "401": { "description": "Unauthorized" } }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "summary": "Get authenticated user profile, role, and permissions",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "Authenticated user" }, "401": { "description": "Unauthorized" } }
+      }
+    },
+    "/api/v1/cms/users": {
+      "get": {
+        "summary": "List CMS users (requires users:read)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Paginated users" }, "403": { "description": "Forbidden" } }
+      },
+      "post": {
+        "summary": "Create CMS user (requires users:write)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "User created" }, "403": { "description": "Forbidden" }, "409": { "description": "Email already exists" } }
+      }
+    },
+    "/api/v1/cms/users/{id}/role": {
+      "patch": {
+        "summary": "Update user role (requires users:write)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Role updated" }, "409": { "description": "Last super_admin guard" } }
+      }
+    },
+    "/api/v1/cms/users/{id}/status": {
+      "patch": {
+        "summary": "Activate, suspend, or disable user (requires users:write)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Status updated" } }
+      }
+    },
+    "/api/v1/cms/roles": {
+      "get": {
+        "summary": "List system roles and permissions (requires roles:read)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Roles list" } }
+      }
+    },
+    "/api/v1/cms/audit-logs": {
+      "get": {
+        "summary": "Query immutable audit logs (requires audit:read)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Paginated audit logs" } }
+      }
+    },
+    "/api/v1/cms/sectors": {
+      "get": { "summary": "List CMS sectors (requires content:read)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Paginated sectors" } } },
+      "post": { "summary": "Create or upsert sector (requires content:write; publish requires content:publish)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Saved" } } }
+    },
+    "/api/v1/cms/sectors/{slug}/publish": {
+      "post": { "summary": "Publish sector (requires content:publish)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Published" } } }
+    },
+    "/api/v1/cms/blogs": {
+      "get": { "summary": "List CMS blogs (requires content:read)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Paginated blogs" } } },
+      "post": { "summary": "Create or upsert blog (requires content:write)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Saved" } } }
+    },
+    "/api/v1/cms/blogs/{slug}/publish": {
+      "post": { "summary": "Publish blog (requires content:publish)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Published" } } }
+    },
+    "/api/v1/cms/providers": {
+      "get": { "summary": "List CMS providers (requires content:read)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Paginated providers" } } },
+      "post": { "summary": "Create or upsert provider (requires content:write)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Saved" } } }
+    },
+    "/api/v1/cms/offerings": {
+      "get": { "summary": "List CMS offerings (requires content:read)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Paginated offerings" } } },
+      "post": { "summary": "Create or upsert offering (requires content:write)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Saved" } } }
+    },
+    "/api/v1/public/sectors": {
+      "get": { "summary": "Public read-only published sectors", "responses": { "200": { "description": "Published sectors" } } }
+    },
+    "/api/v1/public/sectors/{slug}": {
+      "get": { "summary": "Public published sector by slug", "responses": { "200": { "description": "Sector" }, "404": { "description": "Not found" } } }
+    },
+    "/api/v1/public/blogs": {
+      "get": { "summary": "Public read-only published blogs", "responses": { "200": { "description": "Published blogs" } } }
+    },
+    "/api/v1/public/blogs/{slug}": {
+      "get": { "summary": "Public published blog by slug", "responses": { "200": { "description": "Blog" }, "404": { "description": "Not found" } } }
+    },
+    "/api/v1/public/providers": {
+      "get": { "summary": "Public read-only published providers", "responses": { "200": { "description": "Published providers" } } }
+    },
+    "/api/v1/public/providers/{slug}": {
+      "get": { "summary": "Public published provider by slug", "responses": { "200": { "description": "Provider" }, "404": { "description": "Not found" } } }
+    },
+    "/api/v1/public/offerings": {
+      "get": { "summary": "Public read-only published offerings", "responses": { "200": { "description": "Published offerings" } } }
+    },
+    "/api/v1/public/offerings/{slug}": {
+      "get": { "summary": "Public published offering by slug", "responses": { "200": { "description": "Offering" }, "404": { "description": "Not found" } } }
+    }
+  }
+}
