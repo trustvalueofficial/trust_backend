@@ -40,16 +40,34 @@ server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.requestTimeout = env.REQUEST_TIMEOUT_MS;
 
+async function runWithRetry(fn: () => Promise<void>, attempts = 3): Promise<void> {
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      await fn();
+      return;
+    } catch (err) {
+      if (i === attempts) throw err;
+      logger.warn("Bootstrap DB attempt failed, retrying", {
+        attempt: i,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await new Promise((r) => setTimeout(r, i * 1500));
+    }
+  }
+}
+
 async function bootstrap(): Promise<void> {
   if (env.AUTO_MIGRATE_AND_SEED) {
-    logger.info("Running startup database migrations and RBAC seed");
-    const applied = await runMigrations(db);
-    await seedAll(db, {
-      email: env.SEED_SUPERADMIN_EMAIL,
-      password: env.SEED_SUPERADMIN_PASSWORD,
-      fullName: env.SEED_SUPERADMIN_NAME,
+    await runWithRetry(async () => {
+      logger.info("Running startup database migrations and RBAC seed");
+      const applied = await runMigrations(db);
+      await seedAll(db, {
+        email: env.SEED_SUPERADMIN_EMAIL,
+        password: env.SEED_SUPERADMIN_PASSWORD,
+        fullName: env.SEED_SUPERADMIN_NAME,
+      });
+      logger.info("Startup migrations and seed completed", { applied });
     });
-    logger.info("Startup migrations and seed completed", { applied });
   }
 
   server.listen(env.PORT, "0.0.0.0", () => {

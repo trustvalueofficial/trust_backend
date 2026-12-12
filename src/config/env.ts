@@ -29,8 +29,8 @@ const envSchema = z
     DB_SSL_REJECT_UNAUTHORIZED: booleanFromEnv.default(true),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
-    DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(5000),
-    DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(10000),
+    DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(15000),
+    DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(15000),
 
     JWT_ACCESS_SECRET: z
       .string()
