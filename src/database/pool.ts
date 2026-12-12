@@ -27,7 +27,7 @@ function buildPgPoolConfig(env: AppEnv): PoolConfig {
     return {
       ...base,
       connectionString: env.DATABASE_URL,
-      ...(env.DB_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+      ...(env.DB_SSL ? { ssl: { rejectUnauthorized: env.DB_SSL_REJECT_UNAUTHORIZED } } : {}),
     };
   }
 
@@ -38,7 +38,7 @@ function buildPgPoolConfig(env: AppEnv): PoolConfig {
     database: env.DB_NAME,
     user: env.DB_USER,
     password: env.DB_PASSWORD,
-    ...(env.DB_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+    ...(env.DB_SSL ? { ssl: { rejectUnauthorized: env.DB_SSL_REJECT_UNAUTHORIZED } } : {}),
   };
 }
 
@@ -154,7 +154,11 @@ function createMysqlManager(env: AppEnv, logger: StructuredLogger): DbManager {
       try {
         await Promise.race([pool.query("SELECT 1"), timeoutPromise]);
         return { ok: true, latencyMs: Math.round(performance.now() - started) };
-      } catch {
+      } catch (err) {
+        logger.error("Database readiness ping failed", {
+          dialect: "mysql",
+          error: err instanceof Error ? err.message : String(err),
+        });
         return { ok: false, latencyMs: Math.round(performance.now() - started) };
       }
     },
@@ -243,7 +247,11 @@ export function createDatabaseManager(env: AppEnv, logger: StructuredLogger): Db
       try {
         await Promise.race([pool.query("SELECT 1"), timeoutPromise]);
         return { ok: true, latencyMs: Math.round(performance.now() - started) };
-      } catch {
+      } catch (err) {
+        logger.error("Database readiness ping failed", {
+          dialect: "postgres",
+          error: err instanceof Error ? err.message : String(err),
+        });
         return { ok: false, latencyMs: Math.round(performance.now() - started) };
       }
     },

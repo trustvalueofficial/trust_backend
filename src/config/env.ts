@@ -26,6 +26,7 @@ const envSchema = z
     DB_USER: z.string().trim().min(1).default("postgres"),
     DB_PASSWORD: z.string().optional(),
     DB_SSL: booleanFromEnv.default(false),
+    DB_SSL_REJECT_UNAUTHORIZED: booleanFromEnv.default(true),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
     DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(5000),
