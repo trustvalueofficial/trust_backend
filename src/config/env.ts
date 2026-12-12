@@ -68,6 +68,7 @@ const envSchema = z
     SEED_SUPERADMIN_EMAIL: z.string().trim().email().default("superadmin@trustvalue.ai"),
     SEED_SUPERADMIN_PASSWORD: z.string().min(12).default("ChangeMeNow!12345"),
     SEED_SUPERADMIN_NAME: z.string().trim().min(2).default("TrustValue Super Admin"),
+    AUTO_MIGRATE_AND_SEED: booleanFromEnv.default(false),
   })
   .superRefine((data, ctx) => {
     const hasDatabaseConfig = Boolean(
