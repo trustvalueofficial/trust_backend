@@ -1,10 +1,25 @@
 import http from "node:http";
 import { createApp } from "./app.js";
-import { getEnv } from "./config/env.js";
+import { getEnv, type AppEnv } from "./config/env.js";
 import { createLogger } from "./config/logger.js";
 import { createDatabaseManager } from "./database/pool.js";
 
-const env = getEnv();
+let env: AppEnv;
+try {
+  env = getEnv();
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(
+    `${JSON.stringify({
+      severity: "CRITICAL",
+      timestamp: new Date().toISOString(),
+      message: "Startup aborted: invalid or missing environment configuration",
+      details: message,
+    })}\n`,
+  );
+  process.exit(1);
+}
+
 const logger = createLogger(env.LOG_LEVEL);
 const db = createDatabaseManager(env, logger);
 
