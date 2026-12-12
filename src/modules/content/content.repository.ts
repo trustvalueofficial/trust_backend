@@ -149,21 +149,23 @@ export async function listContentByType<T extends Record<string, unknown>>(
   const table = TABLE_BY_TYPE[type];
   const { whereSql, params } = buildWhere(db, type, filters);
 
-  const countRes = await db.query<{ count: string | number }>(
-    `SELECT ${isMysql ? "COUNT(*)" : "COUNT(*)::text"} AS count FROM ${table} ${whereSql}`,
-    params,
-  );
-  const total = Number(countRes.rows[0]?.count ?? 0);
-
   const offset = (filters.page - 1) * filters.limit;
-  params.push(filters.limit, offset);
+  const dataParams = [...params, filters.limit, offset];
 
-  const dataRes = await db.query<T>(
-    `SELECT * FROM ${table} ${whereSql}
-     ORDER BY updated_at DESC, slug ASC
-     LIMIT ${ph(params.length - 1)} OFFSET ${ph(params.length)}`,
-    params,
-  );
+  const [countRes, dataRes] = await Promise.all([
+    db.query<{ count: string | number }>(
+      `SELECT ${isMysql ? "COUNT(*)" : "COUNT(*)::text"} AS count FROM ${table} ${whereSql}`,
+      params,
+    ),
+    db.query<T>(
+      `SELECT * FROM ${table} ${whereSql}
+       ORDER BY updated_at DESC, slug ASC
+       LIMIT ${ph(params.length + 1)} OFFSET ${ph(params.length + 2)}`,
+      dataParams,
+    ),
+  ]);
+
+  const total = Number(countRes.rows[0]?.count ?? 0);
 
   return { items: dataRes.rows.map(normalizeContentRow), total };
 }
