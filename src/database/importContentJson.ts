@@ -16,7 +16,11 @@ import { runMigrations } from "./migrate.js";
 import { createDatabaseManager } from "./pool.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_CONTENT_DIR = path.resolve(__dirname, "../../../content");
+const FRONTEND_CONTENT_DIR = path.resolve(__dirname, "../../../frontend/content");
+const LEGACY_CONTENT_DIR = path.resolve(__dirname, "../../../content");
+const DEFAULT_CONTENT_DIR = fs.existsSync(FRONTEND_CONTENT_DIR)
+  ? FRONTEND_CONTENT_DIR
+  : LEGACY_CONTENT_DIR;
 
 function readJsonIfExists<T>(filePath: string): T | null {
   if (!fs.existsSync(filePath)) return null;
