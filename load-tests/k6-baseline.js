@@ -25,5 +25,8 @@ export default function () {
   const blogsRes = http.get(`${BASE_URL}/api/v1/public/blogs?limit=10`);
   check(blogsRes, { "public blogs 200": (r) => r.status === 200 });
 
+  const trustRes = http.get(`${BASE_URL}/api/v1/public/trust-score?limit=10`);
+  check(trustRes, { "public trust-score 200": (r) => r.status === 200 });
+
   sleep(0.2);
 }

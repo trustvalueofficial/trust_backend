@@ -10,6 +10,11 @@ import { createAuthRouter } from "../modules/auth/auth.routes.js";
 import { createCmsContentRouter } from "../modules/content/content.routes.js";
 import { createPublicRouter } from "../modules/public/public.routes.js";
 import { createRolesRouter } from "../modules/roles/roles.routes.js";
+import {
+  createTrustScoreCmsRouter,
+  createTrustScorePublicRouter,
+  createTrustScoreUserRouter,
+} from "../modules/trust-score/trustScore.routes.js";
 import { createUsersRouter } from "../modules/users/users.routes.js";
 import type { DbManager } from "../types/index.js";
 import { sendSuccess } from "../utils/apiResponse.js";
@@ -46,7 +51,10 @@ export function createV1Router(
   }
 
   router.use("/auth", createAuthRouter(env, db, logger));
+  router.use("/public/trust-score", createTrustScorePublicRouter(env, db, logger));
   router.use("/public", createPublicRouter(db));
+  router.use("/trust-score", createTrustScoreUserRouter(env, db, logger));
+  router.use("/cms/trust-score", createTrustScoreCmsRouter(env, db, logger));
   router.use("/cms", createCmsContentRouter(env, db, logger));
   router.use("/cms/users", createUsersRouter(env, db, logger));
   router.use("/cms/roles", createRolesRouter(env, db, logger));

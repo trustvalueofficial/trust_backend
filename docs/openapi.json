@@ -153,6 +153,81 @@
     },
     "/api/v1/public/offerings/{slug}": {
       "get": { "summary": "Public published offering by slug", "responses": { "200": { "description": "Offering" }, "404": { "description": "Not found" } } }
+    },
+    "/api/v1/public/trust-score": {
+      "get": {
+        "summary": "Public read-only paginated trust score directory (filterable by industry & search)",
+        "responses": { "200": { "description": "Scored trust entities" } }
+      }
+    },
+    "/api/v1/public/trust-score/{slug}": {
+      "get": {
+        "summary": "Public trust score snapshot, drivers, and parameter breakdown by entity slug",
+        "responses": { "200": { "description": "Entity and trust snapshot" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/v1/trust-score/reviews": {
+      "post": {
+        "summary": "Submit first-party verified review (authenticity check, claim extraction, snapshot recompute)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "201": { "description": "Review processed" }, "401": { "description": "Unauthorized" }, "404": { "description": "Entity not found" }, "429": { "description": "Daily limit reached" } }
+      }
+    },
+    "/api/v1/cms/trust-score/entities": {
+      "post": {
+        "summary": "Create or upsert scored trust entity (requires content:write)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "Entity saved and snapshot computed" }, "403": { "description": "Forbidden" } }
+      }
+    },
+    "/api/v1/cms/trust-score/entities/{slug}/collect": {
+      "post": {
+        "summary": "Collect external reviews/signals from google_places, reddit, and web_pages (requires content:write)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "External sources collected and snapshot updated" }, "404": { "description": "Entity not found" } }
+      }
+    },
+    "/api/v1/cms/trust-score/entities/{slug}/recompute": {
+      "post": {
+        "summary": "Recompute latest trust score snapshot from stored evidence (requires content:write)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "Snapshot recomputed" }, "404": { "description": "Entity not found" } }
+      }
+    },
+    "/api/v1/cms/trust-score/sources": {
+      "get": {
+        "summary": "List source legal policies and weights (requires content:read)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "Source policies list" } }
+      }
+    },
+    "/api/v1/cms/trust-score/sources/{sourceId}": {
+      "patch": {
+        "summary": "Update source legal status, storage flag, or platform bias (requires settings:manage)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "Source policy updated" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/v1/cms/trust-score/audit-queue": {
+      "get": {
+        "summary": "Fetch borderline/filtered reviews pending human audit labeling (requires content:moderate)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "Audit queue items" } }
+      }
+    },
+    "/api/v1/cms/trust-score/audit-queue/{reviewId}/label": {
+      "post": {
+        "summary": "Record human calibration label for a queued review (requires content:moderate)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "201": { "description": "Calibration label recorded" }, "404": { "description": "Review not found" } }
+      }
+    },
+    "/api/v1/cms/trust-score/calibrate/run": {
+      "post": {
+        "summary": "Compute Brier error metrics and cross-source platform bias updates (requires content:moderate)",
+        "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+        "responses": { "200": { "description": "Calibration report" } }
+      }
     }
   }
 }

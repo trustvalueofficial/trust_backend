@@ -5,6 +5,7 @@ import { getEnv } from "../config/env.js";
 import { createLogger } from "../config/logger.js";
 import type { DbExecutor, DbManager, RoleName } from "../types/index.js";
 import { hashPassword } from "../utils/security.js";
+import { seedTrustScoreDefaults } from "../modules/trust-score/trustScore.repository.js";
 import { runMigrations } from "./migrate.js";
 import { createDatabaseManager } from "./pool.js";
 
@@ -175,6 +176,7 @@ export async function seedAll(
   await db.withTransaction(async (tx) => {
     await seedRbacDefaults(tx);
     await seedSuperAdmin(tx, superAdmin);
+    await seedTrustScoreDefaults(tx);
   });
 }
 

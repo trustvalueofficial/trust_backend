@@ -6,11 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc && node -e \"require('node:fs').cpSync('src/database/migrations','dist/database/migrations',{recursive:true})\"",
+    "build": "tsc && node -e \"const fs=require('node:fs');fs.cpSync('src/database/migrations','dist/database/migrations',{recursive:true});fs.cpSync('src/modules/trust-score/registry','dist/modules/trust-score/registry',{recursive:true,filter:(s)=>!s.endsWith('.ts')})\"",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "migrate": "tsx src/database/migrate.ts",
     "seed": "tsx src/database/seed.ts",
+    "seed:trust-demo": "tsx src/modules/trust-score/scripts/seedDemo.ts",
     "import-content": "tsx src/database/importContentJson.ts",
     "test": "vitest run",
     "test:watch": "vitest"

@@ -1,0 +1,50 @@
+{
+  "ontologyVersion": "universal-1.0.0",
+  "industry": "universal",
+  "params": [
+    {
+      "paramId": "UNIVERSAL_OVERALL_EXPERIENCE",
+      "pillar": "CUSTOMER_EXPERIENCE",
+      "dataType": "score",
+      "unit": "0-100",
+      "directionality": "HIGHER_BETTER",
+      "normalization": { "min": 0, "max": 100 },
+      "halfLifeMonths": 12,
+      "weight": 0.40,
+      "criticality": "CRITICAL"
+    },
+    {
+      "paramId": "UNIVERSAL_PRODUCT_VALUE",
+      "pillar": "PRODUCT_FACTS",
+      "dataType": "ordinal",
+      "unit": "1-5",
+      "directionality": "HIGHER_BETTER",
+      "normalization": { "min": 1, "max": 5 },
+      "halfLifeMonths": 18,
+      "weight": 0.25,
+      "criticality": "MEDIUM"
+    },
+    {
+      "paramId": "UNIVERSAL_SUPPORT_SLA",
+      "pillar": "CUSTOMER_EXPERIENCE",
+      "dataType": "ordinal",
+      "unit": "1-5",
+      "directionality": "HIGHER_BETTER",
+      "normalization": { "min": 1, "max": 5 },
+      "halfLifeMonths": 12,
+      "weight": 0.20,
+      "criticality": "MEDIUM"
+    },
+    {
+      "paramId": "UNIVERSAL_TRANSPARENCY_COMPLIANCE",
+      "pillar": "REGULATORY_EVIDENCE",
+      "dataType": "ordinal",
+      "unit": "1-5",
+      "directionality": "HIGHER_BETTER",
+      "normalization": { "min": 1, "max": 5 },
+      "halfLifeMonths": 18,
+      "weight": 0.15,
+      "criticality": "MEDIUM"
+    }
+  ]
+}

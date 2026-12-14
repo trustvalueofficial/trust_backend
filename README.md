@@ -6,7 +6,7 @@ Central, stateless REST API and business logic layer for **TrustValue**, built w
 
 ## Architecture Overview
 
-- **Modular Monolith** under `src/modules/` (`auth`, `users`, `roles`, `audit`, `content`, `public`, `health`) with strict `routes -> controller -> service -> repository` boundaries.
+- **Modular Monolith** under `src/modules/` (`auth`, `users`, `roles`, `audit`, `content`, `public`, `health`, `trust-score`) with strict `routes -> controller -> service -> repository` boundaries.
 - **Database**: PostgreSQL 18 (`pg` connection pool + transaction helper + versioned SQL migrations in `src/database/migrations/`). Supports both TCP (`DATABASE_URL`) and Cloud SQL Unix sockets (`CLOUD_SQL_CONNECTION_NAME`).
 - **Security**:
   - `Argon2id` (`@node-rs/argon2`) password hashing + timing-safe dummy verify on unknown emails.
@@ -40,6 +40,8 @@ Update `DATABASE_URL` and `JWT_ACCESS_SECRET` in `.env`.
 ```bash
 npm run migrate
 npm run seed
+# Optional: seed SafeGuard Life demo trust entity & snapshot
+npm run seed:trust-demo
 ```
 
 ### 4. Start Development Server
@@ -77,6 +79,9 @@ npm test
 | `COOKIE_SAME_SITE` | No | `lax` | `lax` \| `strict` \| `none` |
 | `RATE_LIMIT_MAX_REQUESTS` | No | `120` | General `/api/v1` requests per window |
 | `AUTH_RATE_LIMIT_MAX_REQUESTS` | No | `10` | Auth login/refresh requests per window |
+| `GOOGLE_MAPS_API_KEY` | No | — | Optional Google Places API (New) key (`google_places` skips gracefully when unset) |
+| `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USER_AGENT` | No | Public RSS fallback | Optional Reddit OAuth2 app credentials |
+| `ANTHROPIC_API_KEY`, `EXTRACT_MODEL` | No | Deterministic fallback | Optional LLM claim extractor configuration |
 
 ---
 

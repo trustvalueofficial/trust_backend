@@ -1,0 +1,50 @@
+{
+  "ontologyVersion": "insurance-1.0.0",
+  "industry": "insurance",
+  "params": [
+    {
+      "paramId": "INSURANCE_CLAIM_SETTLEMENT_TIME",
+      "pillar": "REGULATORY_EVIDENCE",
+      "dataType": "duration",
+      "unit": "days",
+      "directionality": "LOWER_BETTER",
+      "normalization": { "min": 5, "max": 45 },
+      "halfLifeMonths": 12,
+      "weight": 0.40,
+      "criticality": "CRITICAL"
+    },
+    {
+      "paramId": "INSURANCE_CLAIM_APPROVAL_RATE",
+      "pillar": "REGULATORY_EVIDENCE",
+      "dataType": "percentage",
+      "unit": "%",
+      "directionality": "HIGHER_BETTER",
+      "normalization": { "min": 60, "max": 100 },
+      "halfLifeMonths": 12,
+      "weight": 0.30,
+      "criticality": "CRITICAL"
+    },
+    {
+      "paramId": "INSURANCE_COVERAGE_CLARITY",
+      "pillar": "PRODUCT_FACTS",
+      "dataType": "ordinal",
+      "unit": "1-5",
+      "directionality": "HIGHER_BETTER",
+      "normalization": { "min": 1, "max": 5 },
+      "halfLifeMonths": 18,
+      "weight": 0.15,
+      "criticality": "MEDIUM"
+    },
+    {
+      "paramId": "INSURANCE_CUSTOMER_SERVICE",
+      "pillar": "CUSTOMER_EXPERIENCE",
+      "dataType": "ordinal",
+      "unit": "1-5",
+      "directionality": "HIGHER_BETTER",
+      "normalization": { "min": 1, "max": 5 },
+      "halfLifeMonths": 18,
+      "weight": 0.15,
+      "criticality": "MEDIUM"
+    }
+  ]
+}

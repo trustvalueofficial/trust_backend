@@ -65,6 +65,14 @@ const envSchema = z
     FRONTEND_REVALIDATE_URL: z.string().trim().url().optional(),
     FRONTEND_REVALIDATE_SECRET: z.string().trim().optional(),
 
+    // Trust Score Engine optional external connectors & LLM extraction
+    GOOGLE_MAPS_API_KEY: z.string().trim().optional(),
+    REDDIT_CLIENT_ID: z.string().trim().optional(),
+    REDDIT_CLIENT_SECRET: z.string().trim().optional(),
+    REDDIT_USER_AGENT: z.string().trim().default("TrustValueBot/1.0 (by /u/trustvalue)"),
+    ANTHROPIC_API_KEY: z.string().trim().optional(),
+    EXTRACT_MODEL: z.string().trim().optional(),
+
     SEED_SUPERADMIN_EMAIL: z.string().trim().email().default("superadmin@trustvalue.ai"),
     SEED_SUPERADMIN_PASSWORD: z.string().min(12).default("ChangeMeNow!12345"),
     SEED_SUPERADMIN_NAME: z.string().trim().min(2).default("TrustValue Super Admin"),
