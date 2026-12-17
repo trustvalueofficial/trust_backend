@@ -469,13 +469,17 @@ export async function collectReviewAuthSignals(
   const dayAgo = formatDbDate(db.dialect, new Date(args.asOf.getTime() - 864e5));
   const hourAgo = formatDbDate(db.dialect, new Date(args.asOf.getTime() - 3600_000));
 
-  const dupRes = await db.query<{ count: string | number }>(
-    isMysql
-      ? "SELECT COUNT(*) AS count FROM trust_reviews WHERE body_hash = ?"
-      : "SELECT COUNT(*)::text AS count FROM trust_reviews WHERE body_hash = $1",
-    [args.bodyHash],
-  );
-  const exactDuplicates = Number(dupRes.rows[0]?.count ?? 0);
+  const hasBody = args.body.trim().length > 0;
+  let exactDuplicates = 0;
+  if (hasBody) {
+    const dupRes = await db.query<{ count: string | number }>(
+      isMysql
+        ? "SELECT COUNT(*) AS count FROM trust_reviews WHERE body_hash = ?"
+        : "SELECT COUNT(*)::text AS count FROM trust_reviews WHERE body_hash = $1",
+      [args.bodyHash],
+    );
+    exactDuplicates = Number(dupRes.rows[0]?.count ?? 0);
+  }
 
   let accountAgeDays = 30;
   let userReviewsLast24h = 0;
@@ -500,6 +504,14 @@ export async function collectReviewAuthSignals(
       [args.userId, dayAgo],
     );
     userReviewsLast24h = Number(recentUserRes.rows[0]?.count ?? 0);
+  } else if (args.authorHash) {
+    const recentAnonRes = await db.query<{ count: string | number }>(
+      isMysql
+        ? "SELECT COUNT(*) AS count FROM trust_reviews WHERE author_hash = ? AND created_at >= ?"
+        : "SELECT COUNT(*)::text AS count FROM trust_reviews WHERE author_hash = $1 AND created_at >= $2::timestamptz",
+      [args.authorHash, dayAgo],
+    );
+    userReviewsLast24h = Number(recentAnonRes.rows[0]?.count ?? 0);
   }
 
   const hourEntityRes = await db.query<{ count: string | number }>(
@@ -512,7 +524,7 @@ export async function collectReviewAuthSignals(
   const entityReviewsLastHourZ = hourCount > 5 ? (hourCount - 2) / 2 : 0;
 
   let nearDuplicateSim = 0;
-  if (!isMysql) {
+  if (!isMysql && hasBody) {
     try {
       const simRes = await db.query<{ sim: number }>(
         `SELECT COALESCE(MAX(similarity(body, $1)), 0) AS sim
@@ -893,6 +905,53 @@ export async function updateEntityGooglePlaceId(
       [googlePlaceId, entityId],
     );
   }
+}
+
+export async function listRecentVisibleReviewsForEntity(
+  db: DbExecutor,
+  entityId: string,
+  limit = 10,
+): Promise<
+  Array<{
+    id: string;
+    authorRef: string;
+    rating: number | null;
+    body: string;
+    verification: string;
+    observedAt: string;
+  }>
+> {
+  const isMysql = db.dialect === "mysql";
+  const res = await db.query<{
+    id: string;
+    author_ref: string;
+    rating: number | null;
+    body: string;
+    verification: string;
+    observed_at: string;
+  }>(
+    isMysql
+      ? `SELECT id, author_ref, rating, body, verification, observed_at
+         FROM trust_reviews
+         WHERE entity_id = ? AND status = 'VISIBLE'
+         ORDER BY observed_at DESC
+         LIMIT ?`
+      : `SELECT id, author_ref, rating, body, verification, observed_at
+         FROM trust_reviews
+         WHERE entity_id = $1 AND status = 'VISIBLE'
+         ORDER BY observed_at DESC
+         LIMIT $2`,
+    [entityId, limit],
+  );
+
+  return res.rows.map((r) => ({
+    id: r.id,
+    authorRef: r.author_ref || "Verified Reader",
+    rating: r.rating === null ? null : Number(r.rating),
+    body: r.body,
+    verification: r.verification,
+    observedAt: r.observed_at,
+  }));
 }
 
 export async function getReviewById(

@@ -302,7 +302,48 @@ describe("Trust Score Engine API & Multi-Source Collection", () => {
       paths: Record<string, unknown>;
     };
     expect(openapi.paths["/api/v1/public/trust-score"]).toBeDefined();
+    expect(openapi.paths["/api/v1/public/trust-score/reviews"]).toBeDefined();
     expect(openapi.paths["/api/v1/cms/trust-score/entities/{slug}/collect"]).toBeDefined();
     expect(openapi.paths["/api/v1/cms/trust-score/calibrate/run"]).toBeDefined();
+  });
+
+  it("allows public website star-only and auto-registered brand/product ratings without empty-body duplicate collision", async () => {
+    const app = createApp({ env, db, logger });
+
+    const firstStar = await request(app)
+      .post("/api/v1/public/trust-score/reviews")
+      .send({
+        entitySlug: "click-2-protect-supreme",
+        entityName: "Click 2 Protect Supreme",
+        entityLevel: "PRODUCT",
+        industry: "insurance",
+        rating: 5,
+        body: "",
+        authorName: "Rohan S.",
+        deviceFingerprint: "fp-user-1",
+      });
+    expect(firstStar.status).toBe(201);
+    expect(firstStar.body.data.status).toBe("VISIBLE");
+
+    const secondStar = await request(app)
+      .post("/api/v1/public/trust-score/reviews")
+      .send({
+        entitySlug: "click-2-protect-supreme",
+        entityName: "Click 2 Protect Supreme",
+        entityLevel: "PRODUCT",
+        industry: "insurance",
+        rating: 4,
+        body: "",
+        authorName: "Meera K.",
+        deviceFingerprint: "fp-user-2",
+      });
+    expect(secondStar.status).toBe(201);
+    expect(secondStar.body.data.status).toBe("VISIBLE");
+    expect(secondStar.body.data.flags).not.toContain("EXACT_DUPLICATE");
+
+    const pub = await request(app).get("/api/v1/public/trust-score/click-2-protect-supreme");
+    expect(pub.status).toBe(200);
+    expect(pub.body.data.entity.level).toBe("PRODUCT");
+    expect(pub.body.data.recentReviews.length).toBeGreaterThanOrEqual(2);
   });
 });

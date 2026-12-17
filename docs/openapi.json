@@ -162,8 +162,14 @@
     },
     "/api/v1/public/trust-score/{slug}": {
       "get": {
-        "summary": "Public trust score snapshot, drivers, and parameter breakdown by entity slug",
-        "responses": { "200": { "description": "Entity and trust snapshot" }, "404": { "description": "Not found" } }
+        "summary": "Public trust score snapshot, drivers, recent visible reviews, and parameter breakdown by entity slug",
+        "responses": { "200": { "description": "Entity, snapshot, and recentReviews" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/v1/public/trust-score/reviews": {
+      "post": {
+        "summary": "Public website rating & review submission (rate-limited, anti-spam checked, supports auto-registering brand/product/sector entities)",
+        "responses": { "201": { "description": "Review processed" }, "400": { "description": "Validation error" }, "429": { "description": "Rate limit reached" } }
       }
     },
     "/api/v1/trust-score/reviews": {

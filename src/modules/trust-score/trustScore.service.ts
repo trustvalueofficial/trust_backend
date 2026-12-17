@@ -35,6 +35,7 @@ import {
   listAuditQueueReviews,
   listCalibrationLabels,
   listEngineEvidenceForEntity,
+  listRecentVisibleReviewsForEntity,
   listScoredEntities,
   listSourcePolicies,
   updateEntityGooglePlaceId,
@@ -144,7 +145,7 @@ export async function getPublicTrustScoreBySlug(db: DbManager, slug: string) {
     };
   }
 
-  return { entity, snapshot };
+  return { entity, snapshot, recentReviews: await listRecentVisibleReviewsForEntity(db, entity.id, 10) };
 }
 
 export async function upsertTrustEntityService(
@@ -178,7 +179,7 @@ export async function upsertTrustEntityService(
     userAgent: reqCtx.userAgent,
   });
 
-  return { entity, snapshot };
+  return { entity, snapshot, recentReviews: await listRecentVisibleReviewsForEntity(db, entity.id, 10) };
 }
 
 export async function submitUserReviewService(
@@ -187,28 +188,42 @@ export async function submitUserReviewService(
   logger: StructuredLogger,
   input: {
     entitySlug: string;
+    entityName?: string;
+    entityLevel?: "BRAND" | "PRODUCT" | "CATEGORY" | "ORG";
+    industry?: string;
     rating?: number;
     body: string;
-    verification?: "EMAIL" | "PHONE" | "ID" | "POLICY";
+    verification?: "EMAIL" | "PHONE" | "ID" | "POLICY" | "EXTERNAL";
+    authorName?: string;
     proofId?: string;
     deviceFingerprint?: string;
   },
   user: AuthenticatedUser | undefined,
   reqCtx: AuditRequestContext,
 ) {
-  const entity = await getEntityBySlug(db, input.entitySlug);
+  let entity = await getEntityBySlug(db, input.entitySlug);
   if (!entity) {
-    throw new AppError("Trust entity not found", 404, "NOT_FOUND");
+    if (!input.entityName) {
+      throw new AppError("Trust entity not found", 404, "NOT_FOUND");
+    }
+    entity = await upsertEntity(db, {
+      slug: input.entitySlug,
+      name: input.entityName,
+      level: input.entityLevel ?? "BRAND",
+      industry: input.industry ?? "universal",
+      metadata: { autoRegisteredFrom: "website" },
+    });
   }
 
   const asOf = new Date();
-  const bodyHash = computeBodyHash(input.body);
+  const cleanBody = input.body.trim();
+  const bodyHash = cleanBody.length > 0 ? computeBodyHash(cleanBody) : "";
   const authorHash = sha256Short(input.deviceFingerprint || user?.id || reqCtx.ipAddress || "anon");
 
   const authSig = await collectReviewAuthSignals(db, {
     entityId: entity.id,
     userId: user?.id ?? null,
-    body: input.body,
+    body: cleanBody,
     bodyHash,
     authorHash,
     asOf,
@@ -218,28 +233,41 @@ export async function submitUserReviewService(
     throw new AppError("Daily user review submission limit reached", 429, "RATE_LIMITED");
   }
 
-  const textSignals = analyzeTextSignals(input.body);
-  const auth = authenticity({
-    bodyLen: textSignals.bodyLen,
-    genericPhraseHits: textSignals.genericPhraseHits,
-    exactDuplicates: authSig.exactDuplicates,
-    nearDuplicateSim: authSig.nearDuplicateSim,
-    accountAgeDays: authSig.accountAgeDays,
-    userReviewsLast24h: authSig.userReviewsLast24h,
-    entityReviewsLastHourZ: authSig.entityReviewsLastHourZ,
-    sharedDeviceUsers: authSig.sharedDeviceUsers,
-    hasConcreteDetail: textSignals.hasConcreteDetail,
-  });
+  const textSignals = analyzeTextSignals(cleanBody);
+  const auth =
+    cleanBody.length === 0 && input.rating !== undefined
+      ? { A: 0.7, flags: ["STAR_ONLY"] }
+      : authenticity({
+          bodyLen: textSignals.bodyLen,
+          genericPhraseHits: textSignals.genericPhraseHits,
+          exactDuplicates: authSig.exactDuplicates,
+          nearDuplicateSim: authSig.nearDuplicateSim,
+          accountAgeDays: authSig.accountAgeDays,
+          userReviewsLast24h: authSig.userReviewsLast24h,
+          entityReviewsLastHourZ: authSig.entityReviewsLastHourZ,
+          sharedDeviceUsers: authSig.sharedDeviceUsers,
+          hasConcreteDetail: textSignals.hasConcreteDetail,
+        });
 
   const defs = await getActiveParamsForIndustry(db, entity.industry);
   const overallParamId = resolveOverallParamId(defs);
-  const extraction = await extractClaims(input.body, defs, {
-    rating: input.rating,
-    anthropicApiKey: env.ANTHROPIC_API_KEY,
-    extractModel: env.EXTRACT_MODEL,
-  });
+  const extraction =
+    cleanBody.length > 0
+      ? await extractClaims(cleanBody, defs, {
+          rating: input.rating,
+          anthropicApiKey: env.ANTHROPIC_API_KEY,
+          extractModel: env.EXTRACT_MODEL,
+        })
+      : { claims: [], quarantined: [], extractorVersion: "star-only-v1" };
 
-  const verification = input.verification ?? "EMAIL";
+  // Never trust client-supplied POLICY/ID tiers on unauthenticated public calls
+  const verification: "EMAIL" | "PHONE" | "ID" | "POLICY" | "EXTERNAL" = user
+    ? (input.verification ?? "EMAIL")
+    : input.verification === "PHONE" || input.verification === "EMAIL"
+      ? input.verification
+      : "EXTERNAL";
+
+  const vScore = verification === "EXTERNAL" ? 0.4 : VERIFICATION[verification];
   const status: "VISIBLE" | "FILTERED" | "QUARANTINED" =
     auth.A < D.MIN_A
       ? "FILTERED"
@@ -261,10 +289,10 @@ export async function submitUserReviewService(
     const seenParams = new Set<string>();
     const baseSignals = {
       A: auth.A,
-      V: VERIFICATION[verification],
+      V: vScore,
       SR: 0.8,
-      L: 0.9,
-      Q: textSignals.quality,
+      L: cleanBody.length > 0 ? 0.9 : 0.35,
+      Q: cleanBody.length > 0 ? textSignals.quality : 0.4,
       CC: 0.5,
       Econf: 1,
     };
@@ -303,10 +331,10 @@ export async function submitUserReviewService(
       userId: user?.id ?? null,
       sourceId: "tv:reviews",
       externalId: null,
-      authorRef: user?.email ?? "anonymous",
+      authorRef: input.authorName?.trim() || user?.email || "TrustValue Visitor",
       authorHash,
       rating: input.rating ?? null,
-      body: input.body,
+      body: cleanBody,
       bodyHash,
       sourceUrl: null,
       verification,

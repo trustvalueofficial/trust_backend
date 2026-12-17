@@ -6,6 +6,7 @@ import {
   requireCsrfForCookieAuth,
   requirePermission,
 } from "../../middlewares/auth.js";
+import { createAuthRateLimiter } from "../../middlewares/rateLimit.js";
 import type { DbManager } from "../../types/index.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { createTrustScoreController } from "./trustScore.controller.js";
@@ -20,6 +21,7 @@ export function createTrustScorePublicRouter(
 
   router.get("/", asyncHandler(controller.listPublic));
   router.get("/:slug", asyncHandler(controller.getPublicBySlug));
+  router.post("/reviews", createAuthRateLimiter(env), asyncHandler(controller.submitReview));
 
   return router;
 }

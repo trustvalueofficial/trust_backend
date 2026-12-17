@@ -19,14 +19,28 @@ export const upsertEntitySchema = z.object({
   metadata: z.record(z.unknown()).default({}),
 });
 
-export const submitReviewSchema = z.object({
-  entitySlug: slugSchema,
-  rating: z.number().int().min(1).max(5).optional(),
-  body: z.string().trim().min(10).max(5000),
-  verification: z.enum(["EMAIL", "PHONE", "ID", "POLICY"]).optional(),
-  proofId: z.string().trim().max(120).optional(),
-  deviceFingerprint: z.string().trim().max(128).optional(),
-});
+export const submitReviewSchema = z
+  .object({
+    entitySlug: slugSchema,
+    entityName: z.string().trim().min(2).max(240).optional(),
+    entityLevel: z.enum(["BRAND", "PRODUCT", "CATEGORY", "ORG"]).optional(),
+    industry: z.string().trim().min(2).max(64).optional(),
+    rating: z.number().int().min(1).max(5).optional(),
+    body: z.string().trim().max(5000).default(""),
+    verification: z.enum(["EMAIL", "PHONE", "ID", "POLICY", "EXTERNAL"]).optional(),
+    authorName: z.string().trim().max(120).optional(),
+    proofId: z.string().trim().max(120).optional(),
+    deviceFingerprint: z.string().trim().max(128).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.rating === undefined && data.body.trim().length < 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Provide either a 1-5 rating or a review of at least 10 characters",
+        path: ["body"],
+      });
+    }
+  });
 
 export const collectSourcesSchema = z.object({
   sources: z
