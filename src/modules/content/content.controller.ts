@@ -180,5 +180,29 @@ export function createContentController(
       );
       sendSuccess(res, result, "Sector one-liners and descriptions updated");
     },
+
+    async fetchProviderNews(req: Request, res: Response): Promise<void> {
+      if (!req.user) throw AppError.unauthorized();
+      const slug = slugSchema.parse(req.params.slug);
+      const sectorSlug = (req.body as { sectorSlug?: string } | undefined)?.sectorSlug;
+      const result = await service.fetchProviderNews(
+        req.user,
+        slug,
+        sectorSlug,
+        extractRequestContext(req),
+      );
+      sendSuccess(res, result, `News synced for '${slug}' (${result.sourceUsed})`);
+    },
+
+    async fetchOfferingNews(req: Request, res: Response): Promise<void> {
+      if (!req.user) throw AppError.unauthorized();
+      const slug = slugSchema.parse(req.params.slug);
+      const result = await service.fetchOfferingNews(
+        req.user,
+        slug,
+        extractRequestContext(req),
+      );
+      sendSuccess(res, result, `News synced for '${slug}' (${result.sourceUsed})`);
+    },
   };
 }

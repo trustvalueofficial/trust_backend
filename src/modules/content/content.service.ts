@@ -5,6 +5,7 @@ import { AppError } from "../../utils/AppError.js";
 import { insertAuditLog } from "../audit/audit.repository.js";
 import type { RequestMeta } from "../auth/auth.service.js";
 import { enrichProviderWithWiki, SECTOR_COPY_META, type FactEntry } from "./brandWikiEnricher.js";
+import { fetchEntityNews } from "./newsFetcher.js";
 import {
   deleteContentBySlug,
   getContentBySlug,
@@ -409,6 +410,13 @@ export function createContentService(
 
         sec.aboutContent = enriched.aboutContent;
         sec.facts = enriched.facts;
+        if (force || !Array.isArray(sec.newsList) || sec.newsList.length === 0) {
+          const newsRes = await fetchEntityNews({ name: existing.name, sectorSlug: sectorKey, maxRecords: 5 });
+          if (newsRes.items.length > 0) {
+            sec.newsList = newsRes.items;
+            sec.newsSyncedAt = new Date().toISOString();
+          }
+        }
         if (!sec.description || /sample profile/i.test(String(sec.description))) {
           sec.description = enriched.description;
         }
@@ -519,6 +527,116 @@ export function createContentService(
       });
 
       return { total: items.length, updated };
+    },
+
+    async fetchProviderNews(
+      actor: AuthenticatedUser,
+      slug: string,
+      sectorSlug: string | undefined,
+      meta: RequestMeta,
+    ) {
+      const existing = await getContentBySlug<ProviderRow & Record<string, unknown>>(db, "provider", slug, false);
+      if (!existing) throw AppError.notFound("Provider not found");
+
+      const prof = { ...(existing.profile ?? {}) } as Record<string, unknown>;
+      const sectorsMap =
+        prof.sectors && typeof prof.sectors === "object"
+          ? { ...(prof.sectors as Record<string, Record<string, unknown>>) }
+          : {};
+      const targetSector = sectorSlug || existing.primary_sector_slug || Object.keys(sectorsMap)[0] || "insurance";
+      const sec = { ...(sectorsMap[targetSector] ?? {}) };
+
+      const newsRes = await fetchEntityNews({ name: existing.name, sectorSlug: targetSector, maxRecords: 6 });
+      if (newsRes.items.length > 0) {
+        sec.newsList = newsRes.items;
+        sec.newsSyncedAt = new Date().toISOString();
+        sectorsMap[targetSector] = sec;
+        const nextProfile = { ...prof, sectors: sectorsMap };
+
+        const saved = await db.withTransaction(async (tx) => {
+          const row = await upsertProvider(tx, {
+            slug: existing.slug,
+            name: existing.name,
+            primarySectorSlug: existing.primary_sector_slug,
+            status: existing.status,
+            profile: nextProfile,
+            seo: existing.seo ?? {},
+            actorId: actor.id,
+          });
+          await insertAuditLog(tx, {
+            actorUserId: actor.id,
+            action: "cms.provider_news_synced",
+            resourceType: "provider",
+            resourceId: row.slug,
+            status: "success",
+            ...meta,
+            metadata: { sourceUsed: newsRes.sourceUsed, count: newsRes.items.length },
+          });
+          return row;
+        });
+
+        if (saved.status === "published") {
+          void notifyFrontendRevalidation("provider", saved.slug, "upsert");
+        }
+        return { provider: saved, newsList: newsRes.items, sourceUsed: newsRes.sourceUsed };
+      }
+
+      return {
+        provider: existing,
+        newsList: Array.isArray(sec.newsList) ? sec.newsList : [],
+        sourceUsed: newsRes.sourceUsed,
+      };
+    },
+
+    async fetchOfferingNews(actor: AuthenticatedUser, slug: string, meta: RequestMeta) {
+      const existing = await getContentBySlug<OfferingRow & Record<string, unknown>>(db, "offering", slug, false);
+      if (!existing) throw AppError.notFound("Offering not found");
+
+      const attributes = { ...(existing.attributes ?? {}) } as Record<string, unknown>;
+      const newsRes = await fetchEntityNews({
+        name: existing.name,
+        sectorSlug: existing.sector_slug || "insurance",
+        maxRecords: 6,
+      });
+
+      if (newsRes.items.length > 0) {
+        attributes.newsList = newsRes.items;
+        attributes.newsSyncedAt = new Date().toISOString();
+        const saved = await db.withTransaction(async (tx) => {
+          const row = await upsertOffering(tx, {
+            slug: existing.slug,
+            sectorSlug: existing.sector_slug,
+            categorySlug: existing.category_slug,
+            providerSlug: existing.provider_slug,
+            name: existing.name,
+            status: existing.status,
+            attributes,
+            seo: existing.seo ?? {},
+            actorId: actor.id,
+          });
+          await insertAuditLog(tx, {
+            actorUserId: actor.id,
+            action: "cms.offering_news_synced",
+            resourceType: "offering",
+            resourceId: row.slug,
+            status: "success",
+            ...meta,
+            metadata: { sourceUsed: newsRes.sourceUsed, count: newsRes.items.length },
+          });
+          return row;
+        });
+
+        if (saved.status === "published") {
+          void notifyFrontendRevalidation("offering", saved.slug, "upsert");
+        }
+        return { offering: saved, newsList: newsRes.items, sourceUsed: newsRes.sourceUsed };
+      }
+
+      return {
+        offering: existing,
+        newsList: Array.isArray(attributes.newsList) ? attributes.newsList : [],
+        sourceUsed: newsRes.sourceUsed,
+      };
     },
   };
 }

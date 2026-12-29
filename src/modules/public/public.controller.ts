@@ -7,12 +7,15 @@ import {
   getSiteConfig,
   listBlogCategories,
   listContentByType,
+  upsertOffering,
+  upsertProvider,
   type BlogRow,
   type ContentEntityType,
   type OfferingRow,
   type ProviderRow,
   type SectorRow,
 } from "../content/content.repository.js";
+import { fetchEntityNews, isNewsSyncStale } from "../content/newsFetcher.js";
 import {
   contentListQuerySchema,
   siteConfigKeySchema,
@@ -79,6 +82,96 @@ const SANITIZERS: Record<ContentEntityType, (row: never) => unknown> = {
 };
 
 export function createPublicContentController(db: DbManager) {
+  const inFlightNewsRefresh = new Set<string>();
+
+  function scheduleNewsRefreshIfStale(type: ContentEntityType, item: unknown): void {
+    if (process.env.NODE_ENV === "test") return;
+    if (type !== "provider" && type !== "offering") return;
+
+    if (type === "provider") {
+      const row = item as ProviderRow;
+      const lockKey = `provider:${row.slug}`;
+      if (inFlightNewsRefresh.has(lockKey)) return;
+
+      const prof = { ...(row.profile ?? {}) } as Record<string, unknown>;
+      const sectorsMap =
+        prof.sectors && typeof prof.sectors === "object"
+          ? { ...(prof.sectors as Record<string, Record<string, unknown>>) }
+          : {};
+      const sectorKey = row.primary_sector_slug || Object.keys(sectorsMap)[0] || "insurance";
+      const sec = { ...(sectorsMap[sectorKey] ?? {}) };
+      const hasNews = Array.isArray(sec.newsList) && sec.newsList.length > 0;
+      if (!isNewsSyncStale(sec.newsSyncedAt, hasNews)) return;
+
+      inFlightNewsRefresh.add(lockKey);
+      void (async () => {
+        try {
+          const res = await fetchEntityNews({ name: row.name, sectorSlug: sectorKey, maxRecords: 5 });
+          if (res.items.length > 0) {
+            sec.newsList = res.items;
+            sec.newsSyncedAt = new Date().toISOString();
+            sectorsMap[sectorKey] = sec;
+            await db.withTransaction(async (tx) => {
+              await upsertProvider(tx, {
+                slug: row.slug,
+                name: row.name,
+                primarySectorSlug: row.primary_sector_slug,
+                status: row.status,
+                profile: { ...prof, sectors: sectorsMap },
+                seo: row.seo ?? {},
+                actorId: row.id,
+              });
+            });
+          }
+        } catch {
+          // Non-blocking background refresh
+        } finally {
+          inFlightNewsRefresh.delete(lockKey);
+        }
+      })();
+      return;
+    }
+
+    const row = item as OfferingRow;
+    const lockKey = `offering:${row.slug}`;
+    if (inFlightNewsRefresh.has(lockKey)) return;
+    const attrs = { ...(row.attributes ?? {}) } as Record<string, unknown>;
+    const hasNews = Array.isArray(attrs.newsList) && attrs.newsList.length > 0;
+    if (!isNewsSyncStale(attrs.newsSyncedAt, hasNews)) return;
+
+    inFlightNewsRefresh.add(lockKey);
+    void (async () => {
+      try {
+        const res = await fetchEntityNews({
+          name: row.name,
+          sectorSlug: row.sector_slug || "insurance",
+          maxRecords: 5,
+        });
+        if (res.items.length > 0) {
+          attrs.newsList = res.items;
+          attrs.newsSyncedAt = new Date().toISOString();
+          await db.withTransaction(async (tx) => {
+            await upsertOffering(tx, {
+              slug: row.slug,
+              sectorSlug: row.sector_slug,
+              categorySlug: row.category_slug,
+              providerSlug: row.provider_slug,
+              name: row.name,
+              status: row.status,
+              attributes: attrs,
+              seo: row.seo ?? {},
+              actorId: row.id,
+            });
+          });
+        }
+      } catch {
+        // Non-blocking background refresh
+      } finally {
+        inFlightNewsRefresh.delete(lockKey);
+      }
+    })();
+  }
+
   function setPublicCacheHeaders(res: Response): void {
     res.setHeader(
       "Cache-Control",
@@ -116,6 +209,7 @@ export function createPublicContentController(db: DbManager) {
       if (!item) {
         throw AppError.notFound(`Published ${type} '${slug}' not found`, "CONTENT_NOT_FOUND");
       }
+      scheduleNewsRefreshIfStale(type, item);
       setPublicCacheHeaders(res);
       sendSuccess(
         res,

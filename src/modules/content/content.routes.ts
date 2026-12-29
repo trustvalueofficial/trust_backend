@@ -70,6 +70,16 @@ export function createCmsContentRouter(
     asyncHandler(controller.enrichProvider),
   );
   router.post(
+    "/providers/:slug/news",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.fetchProviderNews),
+  );
+  router.post(
+    "/offerings/:slug/news",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.fetchOfferingNews),
+  );
+  router.post(
     "/sectors/enrich-all",
     requirePermission(db, logger, "content:write"),
     asyncHandler(controller.enrichAllSectors),
