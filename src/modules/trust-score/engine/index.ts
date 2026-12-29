@@ -46,7 +46,13 @@ export interface ParamResult {
   K: number | null; sources: string[]; filtered: string[]; quarantined: string[];
 }
 
-export function scoreParameter(p: ParamDef, ev: Evidence[], asOf: Date, ctx: PeerContext): ParamResult {
+export function scoreParameter(
+  p: ParamDef,
+  ev: Evidence[],
+  asOf: Date,
+  ctx: PeerContext,
+  coldPrior: number = D.COLD_PRIOR,
+): ParamResult {
   const filtered: string[] = [], quarantined: string[] = [];
   const used: { x: number; w: number; src: string }[] = [];
   for (const e of [...ev].sort((a, b) => a.id.localeCompare(b.id))) {       // stable order = reproducible
@@ -65,7 +71,7 @@ export function scoreParameter(p: ParamDef, ev: Evidence[], asOf: Date, ctx: Pee
   const mean = used.reduce((s, u) => s + u.w * u.x, 0) / nEff;
   const sigma = Math.sqrt(Math.max(0, used.reduce((s, u) => s + u.w * (u.x - mean) ** 2, 0) / nEff));
   const K = clamp(1 - sigma / 50, 0, 1);
-  const mu0 = ctx.peerCount >= D.MIN_PEERS && ctx.peerPrior !== null ? ctx.peerPrior : D.COLD_PRIOR;
+  const mu0 = ctx.peerCount >= D.MIN_PEERS && ctx.peerPrior !== null ? ctx.peerPrior : coldPrior;
   const score = (nEff * mean + D.K * mu0) / (nEff + D.K);                    // small-sample protection
   return { paramId: p.paramId, score, nEff, mean, sigma, K, sources: [...new Set(used.map(u => u.src))], filtered, quarantined };
 }
@@ -77,9 +83,16 @@ export interface EntityScore {
   drivers: { paramId: string; effect: number }[]; missingCritical: string[]; params: ParamResult[];
 }
 
-export function scoreEntity(defs: ParamDef[], ev: Evidence[], asOf: Date, ctx: PeerContext, only?: Set<string>): EntityScore {
+export function scoreEntity(
+  defs: ParamDef[],
+  ev: Evidence[],
+  asOf: Date,
+  ctx: PeerContext,
+  only?: Set<string>,
+  coldPrior: number = D.COLD_PRIOR,
+): EntityScore {
   const scorable = defs.filter(d => d.directionality !== "CONTEXTUAL_ONLY" && d.weight > 0 && (!only || only.has(d.paramId)));
-  const params = scorable.map(d => scoreParameter(d, ev.filter(e => e.paramId === d.paramId), asOf, ctx));
+  const params = scorable.map(d => scoreParameter(d, ev.filter(e => e.paramId === d.paramId), asOf, ctx, coldPrior));
   const measured = params.filter(r => r.score !== null);
   const wOf = (id: string) => scorable.find(d => d.paramId === id)!.weight;
 

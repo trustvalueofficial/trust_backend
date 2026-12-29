@@ -9,6 +9,7 @@ import { GoogleMapsAdapter } from "./connectors/googleMaps.adapter.js";
 import { RedditAdapter } from "./connectors/reddit.adapter.js";
 import type { ConnectorResult, DisplayExternalReview, SourceAdapter } from "./connectors/types.js";
 import { WebPagesAdapter } from "./connectors/webPages.adapter.js";
+import { fetchWikidataBrandHq } from "./connectors/wikidata.client.js";
 import { analyzeTextSignals, authenticity, computeBodyHash } from "./engine/authenticity.js";
 import { D, scoreEntity, trendOf, VERIFICATION, type Evidence, type ParamDef } from "./engine/index.js";
 import {
@@ -23,7 +24,9 @@ import {
 import { extractClaims } from "./extractors/claimExtractor.js";
 import {
   collectReviewAuthSignals,
+  countVisibleUserReviewsForEntity,
   getActiveParamsForIndustry,
+  getEntityById,
   getEntityBySlug,
   getLatestSnapshot,
   getPeerContextForEntity,
@@ -32,6 +35,7 @@ import {
   insertCalibrationLabel,
   insertReviewAndEvidence,
   insertScoreSnapshot,
+  linkEntityParent,
   listAuditQueueReviews,
   listCalibrationLabels,
   listEngineEvidenceForEntity,
@@ -39,11 +43,159 @@ import {
   listScoredEntities,
   listSourcePolicies,
   updateEntityGooglePlaceId,
+  updateEntityGoogleStats,
   updateSourcePolicy,
   upsertEntity,
   type TrustEntityRow,
   type TrustSnapshotRow,
 } from "./trustScore.repository.js";
+
+export const TRUSTVALUE_AVERAGE_BASELINE = 40;
+const GOOGLE_MAX_REFERENCE_WEIGHT = 0.50;
+const GOOGLE_VOLUME_DAMPING_K = 300;
+const GOOGLE_SYNC_TTL_MS = 24 * 60 * 60 * 1000;
+const GOOGLE_RESOLVER_VERSION = "hq-bayesian-v5";
+
+export interface GoogleMetadataSnapshot {
+  googlePlaceId: string | null;
+  googleRating: number | null;
+  googleRatingCount: number;
+  googleHeadBranchRating?: number | null;
+  googleHeadBranchReviewCount?: number;
+  googleLocalRating?: number | null;
+  googleLocalReviewCount?: number;
+  googleFiveStarCount: number;
+  googleLowStarCount: number;
+  googleSampleCount: number;
+  googleBranchCount?: number;
+  googleRadiusKm?: number | null;
+  googleIsThinSample?: boolean;
+  googleMapsUri: string | null;
+  googleDisplayName: string | null;
+  googleFormattedAddress?: string | null;
+  googleScope?: "ENTITY" | "BRAND_HEAD_BRANCH" | null;
+  googleBranchLabel?: string | null;
+  googleResolverVersion?: string | null;
+  wikidataId?: string | null;
+  wikidataHqLabel?: string | null;
+  googleSyncedAt: string | null;
+}
+
+export function extractGoogleMetadata(entity: TrustEntityRow): GoogleMetadataSnapshot {
+  const m = entity.metadata ?? {};
+  const parseOptRating = (raw: unknown): number | null =>
+    typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Number(raw.toFixed(1)) : null;
+  const parseIntSafe = (raw: unknown): number =>
+    typeof raw === "number" && Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+
+  const rating = parseOptRating(m.googleRating);
+  const headBranchRating = parseOptRating(m.googleHeadBranchRating);
+  const localRating = parseOptRating(m.googleLocalRating);
+  const ratingCount = parseIntSafe(m.googleRatingCount);
+  const displayName = typeof m.googleDisplayName === "string" ? m.googleDisplayName : null;
+
+  return {
+    googlePlaceId: entity.google_place_id ?? null,
+    googleRating: rating,
+    googleRatingCount: ratingCount,
+    googleHeadBranchRating: headBranchRating,
+    googleHeadBranchReviewCount: parseIntSafe(m.googleHeadBranchReviewCount),
+    googleLocalRating: localRating,
+    googleLocalReviewCount: parseIntSafe(m.googleLocalReviewCount),
+    googleFiveStarCount: parseIntSafe(m.googleFiveStarCount),
+    googleLowStarCount: parseIntSafe(m.googleLowStarCount),
+    googleSampleCount: parseIntSafe(m.googleSampleCount),
+    googleBranchCount:
+      typeof m.googleBranchCount === "number" && Number.isFinite(m.googleBranchCount)
+        ? Math.max(0, Math.round(m.googleBranchCount))
+        : undefined,
+    googleRadiusKm:
+      typeof m.googleRadiusKm === "number" && Number.isFinite(m.googleRadiusKm)
+        ? Math.round(m.googleRadiusKm)
+        : null,
+    googleIsThinSample: ratingCount > 0 && ratingCount < 30,
+    googleMapsUri: typeof m.googleMapsUri === "string" ? m.googleMapsUri : null,
+    googleDisplayName: displayName,
+    googleFormattedAddress:
+      typeof m.googleFormattedAddress === "string" ? m.googleFormattedAddress : null,
+    googleScope: rating !== null ? "ENTITY" : null,
+    googleBranchLabel: rating !== null ? displayName || `${entity.name} Head Branch` : null,
+    googleResolverVersion:
+      typeof m.googleResolverVersion === "string" ? m.googleResolverVersion : null,
+    wikidataId: typeof m.wikidataId === "string" ? m.wikidataId : null,
+    wikidataHqLabel: typeof m.wikidataHqLabel === "string" ? m.wikidataHqLabel : null,
+    googleSyncedAt: typeof m.googleSyncedAt === "string" ? m.googleSyncedAt : null,
+  };
+}
+
+async function resolveEffectiveGoogleMetadata(
+  db: DbManager,
+  entity: TrustEntityRow,
+  knownParent?: TrustEntityRow | null,
+): Promise<GoogleMetadataSnapshot> {
+  const own = extractGoogleMetadata(entity);
+  if (own.googleRating !== null || entity.level !== "PRODUCT") {
+    return own;
+  }
+
+  const parent =
+    knownParent ??
+    (entity.parent_id ? await getEntityById(db, entity.parent_id) : null);
+  if (!parent) {
+    return own;
+  }
+
+  const parentGoogle = extractGoogleMetadata(parent);
+  if (parentGoogle.googleRating === null) {
+    return own;
+  }
+
+  return {
+    ...parentGoogle,
+    googleScope: "BRAND_HEAD_BRANCH",
+    googleBranchLabel: `${parent.name} Head Branch`,
+  };
+}
+
+/**
+ * Combines TrustValue's own user/audit score (35 baseline) with Google Maps as a
+ * 50%-discounted reference scaled down when Google rater volume is small (e.g. 71 ratings).
+ */
+export function computeCombinedTrustScore(args: {
+  tvRawScore: number | null;
+  google: GoogleMetadataSnapshot;
+}): number {
+  const tvBase = args.tvRawScore ?? TRUSTVALUE_AVERAGE_BASELINE;
+  const {
+    googleRating,
+    googleRatingCount,
+    googleFiveStarCount,
+    googleLowStarCount,
+    googleSampleCount,
+  } = args.google;
+
+  if (googleRating === null || !Number.isFinite(googleRating) || googleRatingCount <= 0) {
+    return Number(Math.max(0, Math.min(100, tvBase)).toFixed(1));
+  }
+
+  const googleNorm = Math.max(0, Math.min(100, ((googleRating - 1) / 4) * 100));
+  const vol = googleRatingCount / (googleRatingCount + GOOGLE_VOLUME_DAMPING_K);
+  const googleWeight = GOOGLE_MAX_REFERENCE_WEIGHT * vol;
+
+  let starNudge = 0;
+  if (googleSampleCount >= 3) {
+    const fiveShare = googleFiveStarCount / googleSampleCount;
+    const lowShare = googleLowStarCount / googleSampleCount;
+    if (fiveShare >= 0.6 && googleRating >= 4.3) {
+      starNudge = 2.5 * vol;
+    } else if (lowShare >= 0.4) {
+      starNudge = -2.5;
+    }
+  }
+
+  const combined = (1 - googleWeight) * tvBase + googleWeight * googleNorm + starNudge;
+  return Number(Math.max(0, Math.min(100, combined)).toFixed(1));
+}
 
 export type AuditRequestContext = Pick<AuditLogInput, "requestId" | "ipAddress" | "userAgent">;
 
@@ -73,23 +225,26 @@ export async function recomputeEntitySnapshot(
   db: DbManager,
   entity: TrustEntityRow,
   asOf = new Date(),
+  knownParent?: TrustEntityRow | null,
 ): Promise<{
   snapshot: TrustSnapshotRow;
   params: ReturnType<typeof scoreEntity>["params"];
 }> {
-  const [defs, ev, ctx] = await Promise.all([
+  const [defs, ev, ctx, google] = await Promise.all([
     getActiveParamsForIndustry(db, entity.industry),
     listEngineEvidenceForEntity(db, entity.id),
     getPeerContextForEntity(db, entity),
+    resolveEffectiveGoogleMetadata(db, entity, knownParent),
   ]);
 
-  const raw = scoreEntity(defs, ev, asOf, ctx);
+  const raw = scoreEntity(defs, ev, asOf, ctx, undefined, TRUSTVALUE_AVERAGE_BASELINE);
   const confidence = capConfidence(raw.confidence, ev, 5, "tv:");
   const trend = trendOf(defs, ev, asOf, ctx);
+  const combinedScore = computeCombinedTrustScore({ tvRawScore: raw.score, google });
 
   const snapshot = await insertScoreSnapshot(db, {
     entityId: entity.id,
-    score: raw.score,
+    score: combinedScore,
     confidence,
     coverage: raw.coverage,
     trend,
@@ -97,9 +252,11 @@ export async function recomputeEntitySnapshot(
     missingCritical: raw.missingCritical,
     paramsBreakdown: raw.params,
     versions: {
-      engine: "1.0.0",
+      engine: "1.1.0",
+      baseline: TRUSTVALUE_AVERAGE_BASELINE,
       industry: entity.industry,
       registryParams: defs.length,
+      googleWeightMax: GOOGLE_MAX_REFERENCE_WEIGHT,
     },
     asOf,
   });
@@ -114,38 +271,265 @@ export async function listPublicTrustScores(
   return listScoredEntities(db, filters);
 }
 
-export async function getPublicTrustScoreBySlug(db: DbManager, slug: string) {
-  const entity = await getEntityBySlug(db, slug);
+async function syncEntityGoogleIfStale(
+  db: DbManager,
+  env: AppEnv | undefined,
+  entity: TrustEntityRow,
+  mode: "auto" | "force" | "none" = "auto",
+  hqHint?: string | null,
+  pinnedPlaceId?: string | null,
+): Promise<{ entity: TrustEntityRow; changed: boolean }> {
+  if (mode === "none" || entity.level === "CATEGORY") {
+    return { entity, changed: false };
+  }
+  if (!env?.GOOGLE_MAPS_API_KEY?.trim()) {
+    return { entity, changed: false };
+  }
+  if (env.NODE_ENV === "test" && mode !== "force") {
+    return { entity, changed: false };
+  }
+
+  const prevGoogle = extractGoogleMetadata(entity);
+  const explicitPin = pinnedPlaceId?.trim() || null;
+  const pinChanged = Boolean(explicitPin && explicitPin !== entity.google_place_id);
+  const syncedMs = prevGoogle.googleSyncedAt ? Date.parse(prevGoogle.googleSyncedAt) : NaN;
+  const isVersionCurrent = prevGoogle.googleResolverVersion === GOOGLE_RESOLVER_VERSION;
+  const isFresh =
+    isVersionCurrent &&
+    !pinChanged &&
+    Number.isFinite(syncedMs) &&
+    Date.now() - syncedMs < GOOGLE_SYNC_TTL_MS;
+  if (isFresh && mode !== "force") {
+    return { entity, changed: false };
+  }
+
+  const policies = await listSourcePolicies(db);
+  const policy = policies.find((p) => p.sourceId === "google_places");
+  if (!policy || policy.legalStatus === "BLOCKED") {
+    return { entity, changed: false };
+  }
+
+  // Prefer pinned HQ Place ID when supplied; otherwise re-resolve when upgrading legacy records
+  const searchPlaceId =
+    explicitPin ?? (isVersionCurrent && mode !== "force" ? entity.google_place_id : null);
+
+  try {
+    // Enrich brand headquarters coordinates & history from free Wikidata knowledge graph
+    const wiki =
+      entity.level !== "PRODUCT" && (env.NODE_ENV !== "test" || mode === "force")
+        ? await fetchWikidataBrandHq({
+            name: entity.name,
+            industry: entity.industry,
+            hqHint,
+            websiteUrl: entity.website_url,
+          })
+        : null;
+
+    const effectiveHqHint = hqHint ?? wiki?.hqLabel ?? null;
+    const hqCenter = wiki?.hqCoords
+      ? { lat: wiki.hqCoords.lat, lng: wiki.hqCoords.lng, label: wiki.hqLabel }
+      : null;
+
+    const adapter = new GoogleMapsAdapter(policy);
+    const res = await adapter.collect(
+      {
+        entityId: entity.id,
+        slug: entity.slug,
+        name: entity.name,
+        industry: entity.industry,
+        level: entity.level,
+        hqHint: effectiveHqHint,
+        hqCenter,
+        googlePlaceId: searchPlaceId,
+        websiteUrl: entity.website_url,
+      },
+      env,
+    );
+
+    const summary = res.aggregateSummary;
+    const nowIso = new Date().toISOString();
+    const nextRating = summary?.rating ?? null;
+    const nextCount = summary?.userRatingCount ?? 0;
+
+    const updatedEntity = await updateEntityGoogleStats(db, entity, {
+      googlePlaceId: res.resolvedPlaceId ?? null,
+      metadataPatch: {
+        googleRating: nextRating,
+        googleRatingCount: nextCount,
+        googleHeadBranchRating: summary?.headBranchRating ?? null,
+        googleHeadBranchReviewCount: summary?.headBranchReviewCount ?? 0,
+        googleLocalRating: summary?.localRating ?? null,
+        googleLocalReviewCount: summary?.localReviewCount ?? 0,
+        googleFiveStarCount: summary?.fiveStarCount ?? 0,
+        googleLowStarCount: summary?.lowStarCount ?? 0,
+        googleSampleCount: summary?.sampleReviewCount ?? 0,
+        googleBranchCount: summary?.branchCount ?? 0,
+        googleRadiusKm: summary?.radiusKm ?? null,
+        googleIsThinSample: summary?.isThinSample ?? false,
+        googleMapsUri: summary?.googleMapsUri ?? null,
+        googleDisplayName: summary?.displayName ?? null,
+        googleFormattedAddress: summary?.formattedAddress ?? null,
+        wikidataId: wiki?.wikidataId ?? entity.metadata?.wikidataId ?? null,
+        wikidataHqLabel: wiki?.hqLabel ?? entity.metadata?.wikidataHqLabel ?? null,
+        googleResolverVersion: GOOGLE_RESOLVER_VERSION,
+        googleSyncedAt: nowIso,
+      },
+    });
+
+    const changed =
+      prevGoogle.googleRating !== nextRating ||
+      prevGoogle.googleRatingCount !== nextCount ||
+      prevGoogle.googleFiveStarCount !== (summary?.fiveStarCount ?? 0) ||
+      prevGoogle.googleLowStarCount !== (summary?.lowStarCount ?? 0);
+
+    return { entity: updatedEntity, changed };
+  } catch {
+    return { entity, changed: false };
+  }
+}
+
+async function resolveAndSyncWithParent(
+  db: DbManager,
+  env: AppEnv | undefined,
+  entity: TrustEntityRow,
+  opts?: {
+    parentSlug?: string;
+    parentName?: string;
+    hqHint?: string;
+    googlePlaceId?: string;
+    sync?: "auto" | "force" | "none";
+  },
+): Promise<{
+  entity: TrustEntityRow;
+  parentEntity: TrustEntityRow | null;
+  googleChanged: boolean;
+}> {
+  let parentEntity: TrustEntityRow | null = null;
+  let current = entity;
+
+  if (opts?.parentSlug) {
+    parentEntity = await getEntityBySlug(db, opts.parentSlug);
+    if (!parentEntity && opts.parentName) {
+      parentEntity = await upsertEntity(db, {
+        slug: opts.parentSlug,
+        name: opts.parentName,
+        level: "BRAND",
+        industry: current.industry,
+        metadata: { autoRegisteredFrom: "website" },
+      });
+    }
+    if (parentEntity && current.parent_id !== parentEntity.id && parentEntity.id !== current.id) {
+      await linkEntityParent(db, current.id, parentEntity.id);
+      current = { ...current, parent_id: parentEntity.id };
+    }
+  } else if (current.parent_id) {
+    parentEntity = await getEntityById(db, current.parent_id);
+  }
+
+  const syncMode = opts?.sync ?? "auto";
+  let googleChanged = false;
+
+  if (current.level === "PRODUCT" && parentEntity && !opts?.hqHint) {
+    // Financial/SKU products share their Parent Brand's Head Branch unless pinned to a physical Place
+    const syncedParent = await syncEntityGoogleIfStale(
+      db,
+      env,
+      parentEntity,
+      syncMode,
+      null,
+      opts?.googlePlaceId,
+    );
+    parentEntity = syncedParent.entity;
+    googleChanged = syncedParent.changed;
+  } else {
+    const synced = await syncEntityGoogleIfStale(
+      db,
+      env,
+      current,
+      syncMode,
+      opts?.hqHint,
+      current.level === "PRODUCT" ? undefined : opts?.googlePlaceId,
+    );
+    current = synced.entity;
+    googleChanged = synced.changed;
+    if (current.level === "PRODUCT" && parentEntity && extractGoogleMetadata(current).googleRating === null) {
+      const syncedParent = await syncEntityGoogleIfStale(
+        db,
+        env,
+        parentEntity,
+        syncMode,
+        null,
+        opts?.googlePlaceId,
+      );
+      parentEntity = syncedParent.entity;
+      googleChanged = googleChanged || syncedParent.changed;
+    }
+  }
+
+  return { entity: current, parentEntity, googleChanged };
+}
+
+export async function getPublicTrustScoreBySlug(
+  db: DbManager,
+  slug: string,
+  env?: AppEnv,
+  query?: {
+    name?: string;
+    level?: "BRAND" | "PRODUCT" | "CATEGORY" | "ORG";
+    industry?: string;
+    parentSlug?: string;
+    parentName?: string;
+    hqHint?: string;
+    googlePlaceId?: string;
+    sync?: "auto" | "force" | "none";
+  },
+) {
+  let entity = await getEntityBySlug(db, slug);
   if (!entity) {
-    throw new AppError("Trust entity not found", 404, "NOT_FOUND");
+    if (query?.name) {
+      entity = await upsertEntity(db, {
+        slug,
+        name: query.name,
+        level: query.level ?? "BRAND",
+        industry: query.industry ?? "universal",
+        metadata: { autoRegisteredFrom: "website" },
+      });
+    } else {
+      throw new AppError("Trust entity not found", 404, "NOT_FOUND");
+    }
   }
 
-  let snapshot = await getLatestSnapshot(db, entity.id);
-  if (!snapshot) {
-    const asOf = new Date();
-    const [defs, ev, ctx] = await Promise.all([
-      getActiveParamsForIndustry(db, entity.industry),
-      listEngineEvidenceForEntity(db, entity.id),
-      getPeerContextForEntity(db, entity),
-    ]);
-    const raw = scoreEntity(defs, ev, asOf, ctx);
-    snapshot = {
-      id: "computed",
-      entity_id: entity.id,
-      score: raw.score,
-      confidence: capConfidence(raw.confidence, ev, 5, "tv:"),
-      coverage: raw.coverage,
-      trend: trendOf(defs, ev, asOf, ctx),
-      drivers: raw.drivers,
-      missing_critical: raw.missingCritical,
-      params_breakdown: raw.params,
-      versions: { engine: "1.0.0", industry: entity.industry, registryParams: defs.length },
-      as_of: asOf.toISOString(),
-      created_at: asOf.toISOString(),
-    };
+  const resolved = await resolveAndSyncWithParent(db, env, entity, query);
+  entity = resolved.entity;
+  const effectiveGoogle = await resolveEffectiveGoogleMetadata(db, entity, resolved.parentEntity);
+
+  let snapshot = resolved.googleChanged ? null : await getLatestSnapshot(db, entity.id);
+  const snapshotBaseline =
+    snapshot && snapshot.versions && typeof snapshot.versions === "object"
+      ? (snapshot.versions as Record<string, unknown>).baseline
+      : undefined;
+  if (
+    !snapshot ||
+    snapshotBaseline !== TRUSTVALUE_AVERAGE_BASELINE ||
+    (effectiveGoogle.googleRating !== null &&
+      snapshot.score === TRUSTVALUE_AVERAGE_BASELINE &&
+      effectiveGoogle.googleRating !== 3.0)
+  ) {
+    snapshot = (await recomputeEntitySnapshot(db, entity, new Date(), resolved.parentEntity)).snapshot;
   }
 
-  return { entity, snapshot, recentReviews: await listRecentVisibleReviewsForEntity(db, entity.id, 10) };
+  const [recentReviews, trustValueReviewCount] = await Promise.all([
+    listRecentVisibleReviewsForEntity(db, entity.id, 10),
+    countVisibleUserReviewsForEntity(db, entity.id),
+  ]);
+
+  return {
+    entity,
+    snapshot,
+    recentReviews,
+    google: effectiveGoogle,
+    trustValueReviewCount,
+  };
 }
 
 export async function upsertTrustEntityService(
@@ -191,6 +575,9 @@ export async function submitUserReviewService(
     entityName?: string;
     entityLevel?: "BRAND" | "PRODUCT" | "CATEGORY" | "ORG";
     industry?: string;
+    parentSlug?: string;
+    parentName?: string;
+    hqHint?: string;
     rating?: number;
     body: string;
     verification?: "EMAIL" | "PHONE" | "ID" | "POLICY" | "EXTERNAL";
@@ -214,6 +601,14 @@ export async function submitUserReviewService(
       metadata: { autoRegisteredFrom: "website" },
     });
   }
+
+  const resolved = await resolveAndSyncWithParent(db, env, entity, {
+    parentSlug: input.parentSlug,
+    parentName: input.parentName,
+    hqHint: input.hqHint,
+    sync: "auto",
+  });
+  entity = resolved.entity;
 
   const asOf = new Date();
   const cleanBody = input.body.trim();
@@ -349,8 +744,8 @@ export async function submitUserReviewService(
   const snapshot =
     evidenceRows.length === 0
       ? ((await getLatestSnapshot(db, entity.id)) ??
-        (await recomputeEntitySnapshot(db, entity, asOf)).snapshot)
-      : (await recomputeEntitySnapshot(db, entity, asOf)).snapshot;
+        (await recomputeEntitySnapshot(db, entity, asOf, resolved.parentEntity)).snapshot)
+      : (await recomputeEntitySnapshot(db, entity, asOf, resolved.parentEntity)).snapshot;
 
   await recordAuditSafe(db, logger, {
     actorUserId: user?.id ?? null,
@@ -369,6 +764,11 @@ export async function submitUserReviewService(
     userAgent: reqCtx.userAgent,
   });
 
+  const [trustValueReviewCount, effectiveGoogle] = await Promise.all([
+    countVisibleUserReviewsForEntity(db, entity.id),
+    resolveEffectiveGoogleMetadata(db, entity, resolved.parentEntity),
+  ]);
+
   return {
     reviewId: inserted.reviewId,
     status,
@@ -377,6 +777,8 @@ export async function submitUserReviewService(
     extractedClaims: extraction.claims.length,
     quarantinedClaims: extraction.quarantined.length,
     snapshot,
+    google: effectiveGoogle,
+    trustValueReviewCount,
   };
 }
 
@@ -395,10 +797,12 @@ export async function collectExternalSourcesService(
   actorUserId: string,
   reqCtx: AuditRequestContext,
 ) {
-  const entity = await getEntityBySlug(db, slug);
-  if (!entity) {
+  const foundEntity = await getEntityBySlug(db, slug);
+  if (!foundEntity) {
     throw new AppError("Trust entity not found", 404, "NOT_FOUND");
   }
+  const entityId = foundEntity.id;
+  let entity: TrustEntityRow = foundEntity;
 
   const policies = await listSourcePolicies(db);
   const policyById = new Map<string, SourcePolicy>(policies.map((p) => [p.sourceId, p]));
@@ -442,8 +846,31 @@ export async function collectExternalSourcesService(
     note?: string;
   }> = [];
 
+  let updatedGoogleStats = false;
   for (const res of results) {
-    if (res.resolvedPlaceId && res.resolvedPlaceId !== entity.google_place_id) {
+    if (res.sourceId === "google_places" && (res.resolvedPlaceId || res.aggregateSummary)) {
+      const summary = res.aggregateSummary;
+      entity = await updateEntityGoogleStats(db, entity, {
+        googlePlaceId: res.resolvedPlaceId ?? entity.google_place_id,
+        metadataPatch: summary
+          ? {
+              googleRating: summary.rating,
+              googleRatingCount: summary.userRatingCount,
+              googleFiveStarCount: summary.fiveStarCount,
+              googleLowStarCount: summary.lowStarCount,
+              googleSampleCount: summary.sampleReviewCount,
+              googleMapsUri: summary.googleMapsUri ?? null,
+              googleDisplayName: summary.displayName ?? null,
+              googleFormattedAddress: summary.formattedAddress ?? null,
+              googleResolverVersion: GOOGLE_RESOLVER_VERSION,
+              googleSyncedAt: new Date().toISOString(),
+            }
+          : {},
+      });
+      if (summary?.rating != null) {
+        updatedGoogleStats = true;
+      }
+    } else if (res.resolvedPlaceId && res.resolvedPlaceId !== entity.google_place_id) {
       await updateEntityGooglePlaceId(db, entity.id, res.resolvedPlaceId);
     }
 
@@ -544,7 +971,7 @@ export async function collectExternalSourcesService(
 
       const inserted = await db.withTransaction(async (tx) =>
         insertReviewAndEvidence(tx, {
-          entityId: entity.id,
+          entityId,
           userId: null,
           sourceId: policy.sourceId,
           externalId: rev.externalId,
@@ -582,7 +1009,7 @@ export async function collectExternalSourcesService(
 
   const totalStoredEvidence = sourceSummaries.reduce((acc, s) => acc + s.storedEvidence, 0);
   const snapshot =
-    totalStoredEvidence === 0
+    totalStoredEvidence === 0 && !updatedGoogleStats
       ? ((await getLatestSnapshot(db, entity.id)) ??
         (await recomputeEntitySnapshot(db, entity, asOf)).snapshot)
       : (await recomputeEntitySnapshot(db, entity, asOf)).snapshot;

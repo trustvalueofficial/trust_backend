@@ -336,7 +336,7 @@ export async function upsertEntity(
          name = VALUES(name),
          level = VALUES(level),
          industry = VALUES(industry),
-         parent_id = VALUES(parent_id),
+         parent_id = COALESCE(VALUES(parent_id), parent_id),
          google_place_id = COALESCE(VALUES(google_place_id), google_place_id),
          website_url = COALESCE(VALUES(website_url), website_url),
          metadata = VALUES(metadata),
@@ -361,7 +361,7 @@ export async function upsertEntity(
          name = EXCLUDED.name,
          level = EXCLUDED.level,
          industry = EXCLUDED.industry,
-         parent_id = EXCLUDED.parent_id,
+         parent_id = COALESCE(EXCLUDED.parent_id, trust_entities.parent_id),
          google_place_id = COALESCE(EXCLUDED.google_place_id, trust_entities.google_place_id),
          website_url = COALESCE(EXCLUDED.website_url, trust_entities.website_url),
          metadata = EXCLUDED.metadata,
@@ -397,6 +397,42 @@ export async function upsertEntity(
   }
 
   return entity;
+}
+
+export async function getEntityById(
+  db: DbExecutor,
+  id: string,
+): Promise<TrustEntityRow | null> {
+  const res = await db.query<TrustEntityRow>(
+    db.dialect === "mysql"
+      ? "SELECT * FROM trust_entities WHERE id = ?"
+      : "SELECT * FROM trust_entities WHERE id = $1",
+    [id],
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    ...row,
+    metadata: parseJsonColumn(row.metadata),
+  };
+}
+
+export async function linkEntityParent(
+  db: DbExecutor,
+  entityId: string,
+  parentId: string,
+): Promise<void> {
+  if (db.dialect === "mysql") {
+    await db.query(
+      "UPDATE trust_entities SET parent_id = ?, updated_at = NOW(6) WHERE id = ?",
+      [parentId, entityId],
+    );
+  } else {
+    await db.query(
+      "UPDATE trust_entities SET parent_id = $1, updated_at = NOW() WHERE id = $2",
+      [parentId, entityId],
+    );
+  }
 }
 
 export async function getEntityBySlug(
@@ -905,6 +941,52 @@ export async function updateEntityGooglePlaceId(
       [googlePlaceId, entityId],
     );
   }
+}
+
+export async function updateEntityGoogleStats(
+  db: DbExecutor,
+  entity: TrustEntityRow,
+  args: {
+    googlePlaceId?: string | null;
+    metadataPatch: Record<string, unknown>;
+  },
+): Promise<TrustEntityRow> {
+  const mergedMetadata = {
+    ...(entity.metadata ?? {}),
+    ...args.metadataPatch,
+  };
+  const nextPlaceId = args.googlePlaceId ?? entity.google_place_id ?? null;
+
+  if (db.dialect === "mysql") {
+    await db.query(
+      "UPDATE trust_entities SET google_place_id = ?, metadata = ?, updated_at = NOW(6) WHERE id = ?",
+      [nextPlaceId, JSON.stringify(mergedMetadata), entity.id],
+    );
+  } else {
+    await db.query(
+      "UPDATE trust_entities SET google_place_id = $1, metadata = $2::jsonb, updated_at = NOW() WHERE id = $3",
+      [nextPlaceId, JSON.stringify(mergedMetadata), entity.id],
+    );
+  }
+
+  return {
+    ...entity,
+    google_place_id: nextPlaceId,
+    metadata: mergedMetadata,
+  };
+}
+
+export async function countVisibleUserReviewsForEntity(
+  db: DbExecutor,
+  entityId: string,
+): Promise<number> {
+  const res = await db.query<{ count: string | number }>(
+    db.dialect === "mysql"
+      ? "SELECT COUNT(*) AS count FROM trust_reviews WHERE entity_id = ? AND source_id = 'tv:reviews' AND status = 'VISIBLE'"
+      : "SELECT COUNT(*)::text AS count FROM trust_reviews WHERE entity_id = $1 AND source_id = 'tv:reviews' AND status = 'VISIBLE'",
+    [entityId],
+  );
+  return Number(res.rows[0]?.count ?? 0);
 }
 
 export async function listRecentVisibleReviewsForEntity(

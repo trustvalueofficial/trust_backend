@@ -6,6 +6,9 @@ export interface ConnectorTarget {
   slug: string;
   name: string;
   industry: string;
+  level?: "BRAND" | "PRODUCT" | "CATEGORY" | "ORG";
+  hqHint?: string | null;
+  hqCenter?: { lat: number; lng: number; label?: string | null } | null;
   googlePlaceId?: string | null;
   websiteUrl?: string | null;
   webUrls?: string[];
@@ -24,6 +27,24 @@ export interface DisplayExternalReview {
   sourceUri?: string;
 }
 
+export interface GooglePlaceAggregateSummary {
+  rating: number | null;
+  userRatingCount: number;
+  headBranchRating: number | null;
+  headBranchReviewCount: number;
+  localRating: number | null;
+  localReviewCount: number;
+  fiveStarCount: number;
+  lowStarCount: number;
+  sampleReviewCount: number;
+  branchCount?: number;
+  radiusKm?: number | null;
+  isThinSample?: boolean;
+  googleMapsUri?: string | null;
+  displayName?: string | null;
+  formattedAddress?: string | null;
+}
+
 export interface ConnectorResult {
   sourceId: string;
   configured: boolean;
@@ -32,6 +53,7 @@ export interface ConnectorResult {
   reviews: ExternalReview[];
   displayItems: DisplayExternalReview[];
   resolvedPlaceId?: string;
+  aggregateSummary?: GooglePlaceAggregateSummary;
   note?: string;
 }
 

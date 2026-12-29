@@ -4,6 +4,7 @@ import type { AuthenticatedUser, DbManager } from "../../types/index.js";
 import { AppError } from "../../utils/AppError.js";
 import { insertAuditLog } from "../audit/audit.repository.js";
 import type { RequestMeta } from "../auth/auth.service.js";
+import { enrichProviderWithWiki, SECTOR_COPY_META, type FactEntry } from "./brandWikiEnricher.js";
 import {
   deleteContentBySlug,
   getContentBySlug,
@@ -19,6 +20,9 @@ import {
   upsertSiteConfig,
   type ContentEntityType,
   type ListContentFilters,
+  type OfferingRow,
+  type ProviderRow,
+  type SectorRow,
 } from "./content.repository.js";
 import type { ContentStatus } from "./content.schemas.js";
 
@@ -139,8 +143,82 @@ export function createContentService(
       meta: RequestMeta,
     ) {
       assertCanSetStatus(actor, input.status);
+
+      let nextProfile = { ...(input.profile ?? {}) };
+      if (env.NODE_ENV !== "test") {
+        const sectorsMap =
+          nextProfile.sectors && typeof nextProfile.sectors === "object"
+            ? { ...(nextProfile.sectors as Record<string, Record<string, unknown>>) }
+            : {};
+
+        const offeringList = await listContentByType<OfferingRow & Record<string, unknown>>(db, "offering", {
+          page: 1,
+          limit: 500,
+          providerSlug: input.slug,
+        });
+
+        let enrichedWebsite: string | null = null;
+        for (const [sectorKey, secVal] of Object.entries(sectorsMap)) {
+          const sec = secVal && typeof secVal === "object" ? { ...secVal } : {};
+          const hasAbout = Array.isArray(sec.aboutContent) && sec.aboutContent.length > 0;
+          const hasFacts = Array.isArray(sec.facts) && sec.facts.length > 0;
+          if (hasAbout && hasFacts) continue;
+
+          try {
+            const offeringsCount = offeringList.items.filter(
+              (o) => o.sector_slug === sectorKey,
+            ).length;
+            const enriched = await enrichProviderWithWiki({
+              slug: input.slug,
+              name: input.name,
+              type: typeof nextProfile.type === "string" ? nextProfile.type : "Brand",
+              parentGroup:
+                typeof nextProfile.parentGroup === "string" ? nextProfile.parentGroup : undefined,
+              website: typeof nextProfile.website === "string" ? nextProfile.website : undefined,
+              headOffice:
+                typeof nextProfile.headOffice === "string" ? nextProfile.headOffice : undefined,
+              sectorSlug: sectorKey,
+              registration: typeof sec.registration === "string" ? sec.registration : undefined,
+              existingDescription: typeof sec.description === "string" ? sec.description : undefined,
+              existingAbout: Array.isArray(sec.aboutContent)
+                ? (sec.aboutContent as string[])
+                : undefined,
+              existingTrust:
+                sec.trust && typeof sec.trust === "object"
+                  ? (sec.trust as Record<string, string>)
+                  : undefined,
+              existingFacts: Array.isArray(sec.facts) ? (sec.facts as FactEntry[]) : undefined,
+              offeringsCount,
+            });
+            if (!hasAbout) sec.aboutContent = enriched.aboutContent;
+            if (!hasFacts) sec.facts = enriched.facts;
+            if (!sec.description || /sample profile/i.test(String(sec.description))) {
+              sec.description = enriched.description;
+            }
+            if (!enrichedWebsite && enriched.officialWebsite) {
+              enrichedWebsite = enriched.officialWebsite;
+            }
+            sectorsMap[sectorKey] = sec;
+          } catch {
+            // Keep save resilient even if external Wikimedia requests fail
+          }
+        }
+
+        if (
+          enrichedWebsite &&
+          (!nextProfile.website || String(nextProfile.website).includes("example.com"))
+        ) {
+          nextProfile.website = enrichedWebsite;
+        }
+        nextProfile = { ...nextProfile, sectors: sectorsMap };
+      }
+
       const saved = await db.withTransaction(async (tx) => {
-        const row = await upsertProvider(tx, { ...input, actorId: actor.id });
+        const row = await upsertProvider(tx, {
+          ...input,
+          profile: nextProfile,
+          actorId: actor.id,
+        });
         await insertAuditLog(tx, {
           actorUserId: actor.id,
           action: "cms.provider_saved",
@@ -277,6 +355,170 @@ export function createContentService(
         });
         return saved;
       });
+    },
+
+    async enrichProvider(
+      actor: AuthenticatedUser,
+      slug: string,
+      force: boolean,
+      meta: RequestMeta,
+    ) {
+      const existing = (await getContentBySlug(db, "provider", slug, false)) as unknown as
+        | ProviderRow
+        | null;
+      if (!existing) {
+        throw AppError.notFound(`provider '${slug}' not found`, "CONTENT_NOT_FOUND");
+      }
+
+      const offeringList = await listContentByType<OfferingRow & Record<string, unknown>>(db, "offering", {
+        page: 1,
+        limit: 500,
+        providerSlug: slug,
+      });
+
+      const prof = { ...(existing.profile ?? {}) };
+      const sectorsMap =
+        prof.sectors && typeof prof.sectors === "object"
+          ? { ...(prof.sectors as Record<string, Record<string, unknown>>) }
+          : {};
+
+      const enrichedWordCounts: Record<string, number> = {};
+      for (const [sectorKey, rawSec] of Object.entries(sectorsMap)) {
+        const sec = rawSec && typeof rawSec === "object" ? { ...rawSec } : {};
+        const hasAbout = Array.isArray(sec.aboutContent) && sec.aboutContent.length > 0;
+        const hasFacts = Array.isArray(sec.facts) && sec.facts.length > 0;
+        if (!force && hasAbout && hasFacts) continue;
+
+        const offeringsCount = offeringList.items.filter((o) => o.sector_slug === sectorKey).length;
+        const enriched = await enrichProviderWithWiki({
+          slug: existing.slug,
+          name: existing.name,
+          type: typeof prof.type === "string" ? prof.type : "Brand",
+          parentGroup: typeof prof.parentGroup === "string" ? prof.parentGroup : undefined,
+          website: typeof prof.website === "string" ? prof.website : undefined,
+          headOffice: typeof prof.headOffice === "string" ? prof.headOffice : undefined,
+          sectorSlug: sectorKey,
+          registration: typeof sec.registration === "string" ? sec.registration : undefined,
+          existingDescription: typeof sec.description === "string" ? sec.description : undefined,
+          existingTrust:
+            sec.trust && typeof sec.trust === "object"
+              ? (sec.trust as Record<string, string>)
+              : undefined,
+          offeringsCount,
+        });
+
+        sec.aboutContent = enriched.aboutContent;
+        sec.facts = enriched.facts;
+        if (!sec.description || /sample profile/i.test(String(sec.description))) {
+          sec.description = enriched.description;
+        }
+        if (enriched.headquarters && !prof.headOffice) {
+          prof.headOffice = enriched.headquarters;
+        }
+        if (
+          enriched.officialWebsite &&
+          (!prof.website || String(prof.website).includes("example.com"))
+        ) {
+          prof.website = enriched.officialWebsite;
+        }
+        sectorsMap[sectorKey] = sec;
+        enrichedWordCounts[sectorKey] = enriched.wordCount;
+      }
+
+      const nextProfile = { ...prof, sectors: sectorsMap };
+      const saved = await db.withTransaction(async (tx) => {
+        const row = await upsertProvider(tx, {
+          slug: existing.slug,
+          name: existing.name,
+          primarySectorSlug: existing.primary_sector_slug,
+          status: existing.status,
+          profile: nextProfile,
+          seo: existing.seo ?? {},
+          actorId: actor.id,
+        });
+        await insertAuditLog(tx, {
+          actorUserId: actor.id,
+          action: "cms.provider_wiki_enriched",
+          resourceType: "provider",
+          resourceId: row.slug,
+          status: "success",
+          ...meta,
+          metadata: { enrichedWordCounts, force },
+        });
+        return row;
+      });
+
+      if (saved.status === "published") {
+        void notifyFrontendRevalidation("provider", saved.slug, "upsert");
+      }
+
+      return { provider: saved, wordCounts: enrichedWordCounts };
+    },
+
+    async enrichAllProviders(actor: AuthenticatedUser, force: boolean, meta: RequestMeta) {
+      const { items } = await listContentByType<ProviderRow & Record<string, unknown>>(db, "provider", {
+        page: 1,
+        limit: 1000,
+      });
+
+      const results: Array<{ slug: string; wordCounts: Record<string, number> }> = [];
+      for (const row of items) {
+        const res = await this.enrichProvider(actor, row.slug, force, meta);
+        results.push({ slug: row.slug, wordCounts: res.wordCounts });
+      }
+      return { totalProcessed: results.length, results };
+    },
+
+    async enrichAllSectors(actor: AuthenticatedUser, force: boolean, meta: RequestMeta) {
+      const { items } = await listContentByType<SectorRow & Record<string, unknown>>(db, "sector", {
+        page: 1,
+        limit: 200,
+      });
+
+      let updated = 0;
+      for (const row of items) {
+        const copy = SECTOR_COPY_META[row.slug];
+        if (!copy) continue;
+        const cfg = { ...(row.config ?? {}) };
+        const hasOneLiner = typeof cfg.oneLiner === "string" && cfg.oneLiner.trim().length > 10;
+        if (!force && hasOneLiner && row.description.trim().length > 60) continue;
+
+        await db.withTransaction(async (tx) => {
+          await upsertSector(tx, {
+            slug: row.slug,
+            name: row.name,
+            icon: row.icon,
+            description: copy.description,
+            status: row.status,
+            config: {
+              ...cfg,
+              oneLiner: copy.oneLiner,
+              watch: copy.watch,
+              regulator: copy.regulator,
+            },
+            seo: row.seo ?? {},
+            actorId: actor.id,
+          });
+        });
+        updated++;
+        if (row.status === "published") {
+          void notifyFrontendRevalidation("sector", row.slug, "upsert");
+        }
+      }
+
+      await db.withTransaction(async (tx) => {
+        await insertAuditLog(tx, {
+          actorUserId: actor.id,
+          action: "cms.sectors_enriched",
+          resourceType: "sector",
+          resourceId: "all",
+          status: "success",
+          ...meta,
+          metadata: { updated, total: items.length },
+        });
+      });
+
+      return { total: items.length, updated };
     },
   };
 }

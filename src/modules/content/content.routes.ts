@@ -59,6 +59,22 @@ export function createCmsContentRouter(
     );
   };
 
+  router.post(
+    "/providers/enrich-all",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.enrichAllProviders),
+  );
+  router.post(
+    "/providers/:slug/enrich",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.enrichProvider),
+  );
+  router.post(
+    "/sectors/enrich-all",
+    requirePermission(db, logger, "content:write"),
+    asyncHandler(controller.enrichAllSectors),
+  );
+
   registerEntityRoutes("/sectors", "sector", controller.saveSector);
   registerEntityRoutes("/blogs", "blog", controller.saveBlog);
   registerEntityRoutes("/providers", "provider", controller.saveProvider);

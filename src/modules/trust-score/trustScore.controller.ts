@@ -8,6 +8,7 @@ import {
   calibrateRunSchema,
   calibrationLabelSchema,
   collectSourcesSchema,
+  publicGetQuerySchema,
   publicListQuerySchema,
   slugSchema,
   submitReviewSchema,
@@ -45,7 +46,8 @@ export function createTrustScoreController(env: AppEnv, db: DbManager, logger: S
 
     getPublicBySlug: async (req: Request, res: Response) => {
       const slug = slugSchema.parse(req.params.slug);
-      const data = await getPublicTrustScoreBySlug(db, slug);
+      const query = publicGetQuerySchema.parse(req.query);
+      const data = await getPublicTrustScoreBySlug(db, slug, env, query);
       sendSuccess(res, data, "Trust score retrieved");
     },
 

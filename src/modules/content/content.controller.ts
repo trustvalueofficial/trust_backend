@@ -145,5 +145,40 @@ export function createContentController(
       );
       sendSuccess(res, saved, "Configuration saved");
     },
+
+    async enrichProvider(req: Request, res: Response): Promise<void> {
+      if (!req.user) throw AppError.unauthorized();
+      const slug = slugSchema.parse(req.params.slug);
+      const force = Boolean((req.body as { force?: boolean } | undefined)?.force ?? true);
+      const result = await service.enrichProvider(
+        req.user,
+        slug,
+        force,
+        extractRequestContext(req),
+      );
+      sendSuccess(res, result, `Provider '${slug}' enriched via WikiBase SDK`);
+    },
+
+    async enrichAllProviders(req: Request, res: Response): Promise<void> {
+      if (!req.user) throw AppError.unauthorized();
+      const force = Boolean((req.body as { force?: boolean } | undefined)?.force);
+      const result = await service.enrichAllProviders(
+        req.user,
+        force,
+        extractRequestContext(req),
+      );
+      sendSuccess(res, result, "Bulk WikiBase provider enrichment completed");
+    },
+
+    async enrichAllSectors(req: Request, res: Response): Promise<void> {
+      if (!req.user) throw AppError.unauthorized();
+      const force = Boolean((req.body as { force?: boolean } | undefined)?.force);
+      const result = await service.enrichAllSectors(
+        req.user,
+        force,
+        extractRequestContext(req),
+      );
+      sendSuccess(res, result, "Sector one-liners and descriptions updated");
+    },
   };
 }

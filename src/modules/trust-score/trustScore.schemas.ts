@@ -25,6 +25,9 @@ export const submitReviewSchema = z
     entityName: z.string().trim().min(2).max(240).optional(),
     entityLevel: z.enum(["BRAND", "PRODUCT", "CATEGORY", "ORG"]).optional(),
     industry: z.string().trim().min(2).max(64).optional(),
+    parentSlug: slugSchema.optional(),
+    parentName: z.string().trim().min(2).max(240).optional(),
+    hqHint: z.string().trim().min(2).max(240).optional(),
     rating: z.number().int().min(1).max(5).optional(),
     body: z.string().trim().max(5000).default(""),
     verification: z.enum(["EMAIL", "PHONE", "ID", "POLICY", "EXTERNAL"]).optional(),
@@ -73,6 +76,17 @@ export const calibrationLabelSchema = z.object({
     )
     .default([]),
   notes: z.string().trim().max(1000).default(""),
+});
+
+export const publicGetQuerySchema = z.object({
+  name: z.string().trim().min(2).max(240).optional(),
+  level: z.enum(["BRAND", "PRODUCT", "CATEGORY", "ORG"]).optional(),
+  industry: z.string().trim().min(2).max(64).optional(),
+  parentSlug: slugSchema.optional(),
+  parentName: z.string().trim().min(2).max(240).optional(),
+  hqHint: z.string().trim().min(2).max(240).optional(),
+  googlePlaceId: z.string().trim().min(4).max(200).optional(),
+  sync: z.enum(["auto", "force", "none"]).optional(),
 });
 
 export const publicListQuerySchema = z.object({
