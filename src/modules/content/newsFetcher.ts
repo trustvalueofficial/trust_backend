@@ -69,7 +69,7 @@ async function fetchFromGdelt(query: string, maxRecords: number): Promise<BrandN
   try {
     const res = await fetch(url, {
       headers: { Accept: "application/json", "User-Agent": "TrustValueBot/1.0" },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return [];
     const json = (await res.json()) as {

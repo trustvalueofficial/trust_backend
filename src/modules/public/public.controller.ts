@@ -84,15 +84,13 @@ const SANITIZERS: Record<ContentEntityType, (row: never) => unknown> = {
 export function createPublicContentController(db: DbManager) {
   const inFlightNewsRefresh = new Set<string>();
 
-  function scheduleNewsRefreshIfStale(type: ContentEntityType, item: unknown): void {
-    if (process.env.NODE_ENV === "test") return;
-    if (type !== "provider" && type !== "offering") return;
+  async function ensureNewsFresh(type: ContentEntityType, item: unknown): Promise<unknown> {
+    if (process.env.NODE_ENV === "test") return item;
+    if (type !== "provider" && type !== "offering") return item;
 
     if (type === "provider") {
       const row = item as ProviderRow;
       const lockKey = `provider:${row.slug}`;
-      if (inFlightNewsRefresh.has(lockKey)) return;
-
       const prof = { ...(row.profile ?? {}) } as Record<string, unknown>;
       const sectorsMap =
         prof.sectors && typeof prof.sectors === "object"
@@ -101,46 +99,58 @@ export function createPublicContentController(db: DbManager) {
       const sectorKey = row.primary_sector_slug || Object.keys(sectorsMap)[0] || "insurance";
       const sec = { ...(sectorsMap[sectorKey] ?? {}) };
       const hasNews = Array.isArray(sec.newsList) && sec.newsList.length > 0;
-      if (!isNewsSyncStale(sec.newsSyncedAt, hasNews)) return;
+      if (!isNewsSyncStale(sec.newsSyncedAt, hasNews) || inFlightNewsRefresh.has(lockKey)) {
+        return item;
+      }
 
-      inFlightNewsRefresh.add(lockKey);
-      void (async () => {
+      const runRefresh = async (): Promise<ProviderRow> => {
+        inFlightNewsRefresh.add(lockKey);
         try {
           const res = await fetchEntityNews({ name: row.name, sectorSlug: sectorKey, maxRecords: 5 });
           if (res.items.length > 0) {
             sec.newsList = res.items;
             sec.newsSyncedAt = new Date().toISOString();
             sectorsMap[sectorKey] = sec;
+            const nextProfile = { ...prof, sectors: sectorsMap };
             await db.withTransaction(async (tx) => {
               await upsertProvider(tx, {
                 slug: row.slug,
                 name: row.name,
                 primarySectorSlug: row.primary_sector_slug,
                 status: row.status,
-                profile: { ...prof, sectors: sectorsMap },
+                profile: nextProfile,
                 seo: row.seo ?? {},
                 actorId: row.id,
               });
             });
+            return { ...row, profile: nextProfile };
           }
         } catch {
-          // Non-blocking background refresh
+          // Non-blocking fallback
         } finally {
           inFlightNewsRefresh.delete(lockKey);
         }
-      })();
-      return;
+        return row;
+      };
+
+      // If completely missing news, await so first visitor (and Cloud Run) gets live news immediately
+      if (!hasNews) {
+        return await runRefresh();
+      }
+      void runRefresh();
+      return item;
     }
 
     const row = item as OfferingRow;
     const lockKey = `offering:${row.slug}`;
-    if (inFlightNewsRefresh.has(lockKey)) return;
     const attrs = { ...(row.attributes ?? {}) } as Record<string, unknown>;
     const hasNews = Array.isArray(attrs.newsList) && attrs.newsList.length > 0;
-    if (!isNewsSyncStale(attrs.newsSyncedAt, hasNews)) return;
+    if (!isNewsSyncStale(attrs.newsSyncedAt, hasNews) || inFlightNewsRefresh.has(lockKey)) {
+      return item;
+    }
 
-    inFlightNewsRefresh.add(lockKey);
-    void (async () => {
+    const runOfferingRefresh = async (): Promise<OfferingRow> => {
+      inFlightNewsRefresh.add(lockKey);
       try {
         const res = await fetchEntityNews({
           name: row.name,
@@ -163,13 +173,21 @@ export function createPublicContentController(db: DbManager) {
               actorId: row.id,
             });
           });
+          return { ...row, attributes: attrs };
         }
       } catch {
-        // Non-blocking background refresh
+        // Non-blocking fallback
       } finally {
         inFlightNewsRefresh.delete(lockKey);
       }
-    })();
+      return row;
+    };
+
+    if (!hasNews) {
+      return await runOfferingRefresh();
+    }
+    void runOfferingRefresh();
+    return item;
   }
 
   function setPublicCacheHeaders(res: Response): void {
@@ -209,11 +227,11 @@ export function createPublicContentController(db: DbManager) {
       if (!item) {
         throw AppError.notFound(`Published ${type} '${slug}' not found`, "CONTENT_NOT_FOUND");
       }
-      scheduleNewsRefreshIfStale(type, item);
+      const freshItem = await ensureNewsFresh(type, item);
       setPublicCacheHeaders(res);
       sendSuccess(
         res,
-        SANITIZERS[type](item as never),
+        SANITIZERS[type](freshItem as never),
         `Published ${type} retrieved`,
       );
     };
